@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
+import subprocess
 from datetime import datetime, timezone
 
-from tests.support import ProjectTest
+from tests.support import NSIT, ProjectTest, base_env
 
 TODAY = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
@@ -134,6 +136,17 @@ class DetectCommandTest(EnforceTest):
         detail = [h for h in self.rule()["history"] if h["event"] == "broken"][0]["detail"]
         self.assertNotIn("a1B2a1B2", detail)
         self.assertNotIn("a1B2a1B2", self.ledger_path.read_text())
+
+    def test_concurrent_breaks_remind_once_and_deny_the_rest(self):
+        env = base_env(CLAUDE_PROJECT_DIR=str(self.root))
+        payload = json.dumps(dict(self.bash_event("npm install x"), cwd=str(self.root)))
+        procs = [subprocess.Popen([str(NSIT), "hook", "pre-tool-use"], env=env, text=True,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                 for _ in range(6)]
+        outs = [json.loads(p.communicate(payload, timeout=30)[0])["hookSpecificOutput"] for p in procs]
+        decisions = sorted(o.get("permissionDecision", "remind") for o in outs)
+        self.assertEqual(decisions, ["deny"] * 5 + ["remind"])
+        self.assertEqual(self.rule()["enforce"]["breaks"], 2)
 
     def test_invalid_pattern_exits_2_and_stores_nothing(self):
         self.ledger_path.unlink()

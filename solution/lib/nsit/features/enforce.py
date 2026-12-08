@@ -105,12 +105,19 @@ def ended_before_block(ctx, rule: dict) -> bool:
 
 
 def _count_breaks(ctx, rule_ids: list, command: str) -> tuple:
-    """Record a break on each detected rule. Returns (rules escalated now, rules still reminding)."""
-    escalated, reminded = [], []
+    """Record a break on each detected rule, deciding again under the lock.
+
+    Returns (rules blocking already, rules escalated now, rules still reminding)."""
+    blocking, escalated, reminded = [], [], []
     with ledger.transaction(ctx.project) as data:
         for rid in rule_ids:
             rule = ledger.find(data, rid)
-            if rule is None or rule.get("status") != "active" or not _detects(rule, command):
+            if rule is None or rule.get("status") != "active":
+                continue
+            if _blocks(rule, command):  # another hook call escalated it since we looked
+                blocking.append(dict(rule))
+                continue
+            if not _detects(rule, command):
                 continue
             enforce = rule["enforce"]
             enforce["breaks"] = int(enforce.get("breaks") or 0) + 1
@@ -123,7 +130,7 @@ def _count_breaks(ctx, rule_ids: list, command: str) -> tuple:
                 reminded.append(dict(rule))
     if escalated:
         render.render(ctx.project, ledger.load(ctx.project))
-    return escalated, reminded
+    return blocking, escalated, reminded
 
 
 def check_bash(ctx):
@@ -136,8 +143,8 @@ def check_bash(ctx):
     rules = ledger.active(ledger.load(ctx.project))
     denied = [r for r in rules if _blocks(r, command) and not ended_before_block(ctx, r)]
     detected = [r["id"] for r in rules if _detects(r, command) and not ended_before_block(ctx, r)]
-    escalated, reminded = _count_breaks(ctx, detected, command) if detected else ([], [])
-    reasons = [block_reason(r) for r in denied]
+    blocking, escalated, reminded = _count_breaks(ctx, detected, command) if detected else ([], [], [])
+    reasons = [block_reason(r) for r in denied + blocking]
     reasons += [block_reason(r) + " It was broken twice, so it is now blocked." for r in escalated]
     if reasons:
         return {"permission": "deny", "reason": "\n\n".join(reasons)}
