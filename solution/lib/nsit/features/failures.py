@@ -95,8 +95,10 @@ def _lesson_before(project, command: str, shown: list) -> tuple:
         if key_of(source, "command_key") == wanted:
             return rule, True
         failed, fixed = source.get("command") or "", source.get("fixed")
-        if (related(failed, command) and not (fixed and follows_fix(failed, fixed, command))
-                and not names_a_new_word(failed, command, rule.get("text") or "")):
+        # A kept fix decides; only without one does a word the lesson names stand in for it (REVIEW-12 P2).
+        follows = (follows_fix(failed, fixed, command) if fixed
+                   else names_a_new_word(failed, command, rule.get("text") or ""))
+        if related(failed, command) and not follows:
             return rule, False
     return None, False
 

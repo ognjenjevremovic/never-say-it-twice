@@ -423,6 +423,12 @@ class RelatedCommandLessonTest(FailureTest):
                 self.assertEqual(self.attempt(command, "s6"), {})
         self.assertEqual(self.attempt("npm test -- --grep hours", "s6")["permissionDecision"], "deny")
 
+    def test_a_word_only_the_lesson_names_does_not_exempt_a_command_when_a_fix_is_kept(self):
+        self.lesson("pnpm test", "TZ=UTC pnpm test", "Run the date tests with TZ=UTC pnpm test.",
+                    "the date tests fail outside UTC")
+        self.assertEqual(self.attempt("pnpm test date", "s8")["permissionDecision"], "deny")
+        self.assertEqual(self.attempt("TZ=UTC pnpm test date", "s9"), {})
+
     def test_a_command_the_lesson_names_is_never_denied_even_without_a_kept_fix(self):
         self.command_fails("npm test", "Exit code 1\n# fail 1", session="old")
         self.command_fails("npm test", "Exit code 1\n# fail 1", session="older")
