@@ -318,6 +318,7 @@ class OtherWordingsTest(ProjectTest):
         # name shapes after a bare secret word: kubectl resource names and API versions (REVIEW-12 P3)
         "Inspect it with kubectl get secret app1-tls -o yaml",
         "Check kubectl describe secrets db2-creds first",
+        "Use kubectl -n prod get secret app2-tls -o yaml",
         "Clean up with kubectl delete secret old3-token",
         "Use token v1beta1 endpoints only.",
         "Move the token v2alpha3 calls to v1",
@@ -330,6 +331,11 @@ class OtherWordingsTest(ProjectTest):
         "the password field1 must be hidden": "field1",  # accepted cost: never keep a secret
         "token abc123def please": "abc123def",
         "use password Hunter22 for deploys": "Hunter22",
+        # the kubectl exemption is for `secret NAME` right after the verb, nothing wider
+        "kubectl get password hunter22 is wrong": "hunter22",
+        "run kubectl logs app; then get token abc123def": "abc123def",
+        "kubectl get pods, then get secret zz9top9secret": "zz9top9secret",
+        "token v123beta4567 for the call": "v123beta4567",
     }
 
     def test_a_letter_and_digit_value_after_a_bare_secret_word_is_redacted_in_any_case(self):

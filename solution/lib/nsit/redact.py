@@ -96,9 +96,13 @@ never always only still also now
 """.split())
 # Joining words a list of values never holds: "tokens were revoked, then reissued".
 _JOINERS = frozenset("then so but or and which because since while when".split())
-_API_VERSION = re.compile(r"v\d+(?:(?:alpha|beta)\d+)?")
-# `kubectl … get secret NAME`: the name is a resource, not a value. Matched right before the secret word.
-_KUBECTL_SECRET = re.compile(r"\bkubectl\b[^\n]{0,160}?\b(?:get|describe|delete)[^\S\n]+$")
+_API_VERSION = re.compile(r"v\d{1,2}(?:(?:alpha|beta)\d{1,2})?")
+# `kubectl [flags] get secret NAME`: the name is a resource, not a value. Only flags may sit between
+# `kubectl` and the verb, and the verb must come right before `secret`/`secrets`.
+_KUBECTL_VERB = re.compile(
+    r"\bkubectl(?:[^\S\n]+-[^\s;,]+(?:[^\S\n]+(?!(?:get|describe|delete)\b)[^\s;,-][^\s;,]*)?)*"
+    r"[^\S\n]+(?:get|describe|delete)[^\S\n]+$"
+)
 _EXPLICIT = re.compile(r"\b(?:is|are|was|were)\b|[:=]|->", re.IGNORECASE)
 
 
@@ -120,7 +124,8 @@ def _redact_said(m) -> str:
         core = m.group(3).rstrip(_TRAILING)
         if (not re.fullmatch(r"(?=[^\"']*[A-Za-z])(?=[^\"']*[0-9])[^\"']{6,}", core)
                 or _API_VERSION.fullmatch(core)
-                or _KUBECTL_SECRET.search(m.string, max(0, m.start() - 200), m.start(1))):
+                or (m.group(1).lower() in ("secret", "secrets") and not m.group(2).strip()
+                    and _KUBECTL_VERB.search(m.string, max(0, m.start() - 200), m.start(1)))):
             return m.group(0)
     first = _said_value(m.group(3), explicit)
     if first is None:
