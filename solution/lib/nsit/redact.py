@@ -7,11 +7,15 @@ MARK = "[redacted]"
 
 # Matched from the keyword on, with a bounded suffix, so the scan stays linear and a long prefix
 # (`SOME_SERVICE_..._PASSWORD`) is simply left in place.
-_SECRET_WORD = (
-    r"(?:password|passwd|pwd|passphrase|secret|token|api[ _-]?key|apikey|access[ _-]?key|private[ _-]?key|"
-    r"client[ _-]?secret)[\w.-]{0,80}?"
+_SECRET_KEY = (
+    r"(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|"
+    r"client[_-]?secret)[\w.-]{0,80}?|(?<![\w.-])auth(?:orization)?"
 )
-_SECRET_KEY = _SECRET_WORD + r"|(?<![\w.-])auth(?:orization)?"
+# A secret named in words: the whole word only, so `tokenizer` and `secretary` say nothing.
+_SPOKEN_KEY = (
+    r"\b(?:passwords?|passwd|pwds?|passphrases?|secrets?|tokens?|api[ _-]?keys?|apikeys?|access[ _-]?keys?"
+    r"|private[ _-]?keys?|client[ _-]?secrets?)\b"
+)
 
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
@@ -54,8 +58,33 @@ _VALUE = (
 )
 # `key: value` / `key=value` where the key names a secret.
 _KEY_VALUE = re.compile(r"(?i)(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)" + _VALUE)
-# The same said in words: "the password is …", "the tokens were …".
-_SAID_VALUE = re.compile(r"(?i)(" + _SECRET_WORD + r")([^\S\n]+(?:is|are|was|were)[^\S\n]+)" + _VALUE)
+# The same said in words ("the password is …", "the api key: …"): only a value that looks like a
+# credential goes, so "the token is valid" stays prose.
+_SAID_VALUE = re.compile(
+    r"(?i)(" + _SPOKEN_KEY + r")([^\S\n]+(?:is|are|was|were)[^\S\n]+|[^\S\n]*[:=][^\S\n]*)"
+    r"(\"[^\"\n]*\"?|'[^'\n]*'?|[^\s,;\"']+)"
+)
+_TRAILING = ".,;:!?)"
+
+
+def _credential(value: str) -> bool:
+    """Quoted, or has a digit or a symbol, or is long and mixed case, or a long hyphenated passphrase."""
+    if value[:1] in "\"'":
+        return True
+    if not value or value == MARK:
+        return False
+    if re.search(r"[0-9]", value) or re.search(r"[^A-Za-z'\-]", value):
+        return True
+    mixed = bool(re.search(r"[A-Z]", value[1:])) and bool(re.search(r"[a-z]", value))
+    return len(value) >= 12 and mixed or "-" in value and len(value) >= 20
+
+
+def _redact_said(m) -> str:
+    value = m.group(3)
+    core = value if value[:1] in "\"'" else value.rstrip(_TRAILING)
+    if not _credential(core):
+        return m.group(0)
+    return f"{m.group(1)}{m.group(2)}{MARK}{value[len(core):]}"
 
 
 def _redact_value(m) -> str:
@@ -142,6 +171,6 @@ def redact(text: str) -> str:
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     text = _KEY_VALUE.sub(_redact_value, text)
-    text = _SAID_VALUE.sub(_redact_value, text)
+    text = _SAID_VALUE.sub(_redact_said, text)
     text = _CANDIDATE.sub(_redact_random, text)
     return _redact_url_credentials(text)
