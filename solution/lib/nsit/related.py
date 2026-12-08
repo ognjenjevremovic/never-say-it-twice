@@ -109,6 +109,19 @@ def command_tokens(command: str) -> set:
     return _significant(_main_command(command))
 
 
+_PROSE_WORD = re.compile(r"[\w.:@+/-]+")
+
+
+def shared_words(command: str, text: str) -> int:
+    """How many significant tokens of `command` appear as words in `text`, ignoring case."""
+    words = set()
+    for word in _PROSE_WORD.findall(str(text)):
+        word = word.strip(".:,-").rstrip("/").rsplit("/", 1)[-1].lower()
+        if word:
+            words.add(word)
+    return len({t.lower() for t in command_tokens(command)} & words)
+
+
 def related(failed: str, worked: str) -> bool:
     """True when `worked` looks like the fixed form of `failed`: both run project commands, they are not
     the same command, and their main simple commands share a significant token."""

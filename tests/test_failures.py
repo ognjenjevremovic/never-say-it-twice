@@ -217,6 +217,57 @@ class LearnTest(FailureTest):
     def test_learn_is_listed_in_help(self):
         self.assertIn("nsit learn WHAT_WORKS --why WHAT_FAILED", self.nsit("help").out)
 
+    def test_learn_takes_the_pending_failure_its_words_name_not_the_newest(self):
+        self.command_fails("npm test")
+        self.command_fails("git push", "Exit code 1\nrejected: non-fast-forward")
+        self.learn("Run tests with pnpm test", "--why", "npm has no test script")
+        self.assertEqual(self.ledger()["rules"][0]["source"]["command"], "npm test")
+        self.assertEqual([p["command"] for p in self.session()["pending_failures"]], ["git push"])
+
+    def test_learn_with_no_shared_word_uses_the_only_pending_failure(self):
+        self.command_fails("git push", "Exit code 1\nrejected: non-fast-forward")
+        self.learn("Pull with rebase first", "--why", "the remote moved on")
+        self.assertEqual(self.ledger()["rules"][0]["source"]["command"], "git push")
+
+    def test_learn_with_no_shared_word_and_several_pending_is_a_chat_lesson_that_denies_nothing(self):
+        self.command_fails("npm test")
+        self.command_fails("git push", "Exit code 1\nrejected: non-fast-forward")
+        self.learn("Use the staging database for migrations", "--why", "prod is read-only")
+        self.assertEqual(self.ledger()["rules"][0]["source"], {"type": "chat", "session": "sess-1"})
+        self.assertEqual(self.session()["pending_lessons"], [])
+        for command in ("npm test", "git push"):
+            r = self.hook("pre-tool-use", self.bash_event(command, session="other"))
+            self.assertEqual(r.out, "", command)
+
+    def test_failed_names_the_command_explicitly(self):
+        self.command_fails("npm test")
+        self.command_fails("git push", "Exit code 1\nrejected: non-fast-forward")
+        r = self.learn("Pull with rebase first", "--why", "the remote moved on", "--failed", "git  push")
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(self.ledger()["rules"][0]["source"],
+                         {"type": "failure", "session": "sess-1", "command": "git push",
+                          "error": "rejected: non-fast-forward"})
+        self.assertEqual([p["command"] for p in self.session()["pending_failures"]], ["npm test"])
+
+    def test_failed_is_validated(self):
+        self.command_fails("npm test")
+        for failed in ("make deploy", "   ", "npm test\nrm -rf /"):
+            r = self.learn("Use pnpm", "--why", "x", "--failed", failed)
+            self.assertEqual(r.code, 2, (failed, r))
+            self.assertIn("--failed", r.err)
+        self.assertEqual(self.ledger()["rules"], [])
+
+    def test_failed_is_redacted_before_it_is_matched_and_kept(self):
+        command = f"NPM_TOKEN={TOKEN} npm publish"
+        self.command_fails(command, "Exit code 1\nE403 forbidden")
+        self.command_fails("git push", "Exit code 1\nrejected")
+        r = self.learn("Publish from CI", "--why", "local publishing is refused", "--failed", command)
+        self.assertEqual(r.code, 0, r)
+        source = self.ledger()["rules"][0]["source"]
+        self.assertEqual(source["error"], "E403 forbidden")
+        self.assertNotIn(TOKEN, json.dumps(self.ledger()))
+        self.assertIn("npm publish", source["command"])
+
     def test_approved_learn_runs_and_its_own_events_are_never_failures(self):
         self.command_fails("npm test")
         self.work("pnpm test")
@@ -283,7 +334,13 @@ class RepeatedFailureNoticeTest(FailureTest):
         return r.json()["hookSpecificOutput"]["additionalContext"]
 
     NOTICE = ("`npm test` failed in 2 sessions (npm ERR! missing script: test) and no lesson explains it. "
-              "When you find how it works here, record it with nsit learn.")
+              "When you find how it works here, record it with "
+              "nsit learn '<what works>' --why '<what failed>' --failed 'npm test'.")
+
+    def two_sessions_fail(self):
+        for sid in ("s1", "s2"):
+            self.command_fails("npm test", session=sid)
+            self.command_fails("git push", "Exit code 1\nrejected: non-fast-forward", session=sid)
 
     def test_two_sessions_failing_without_a_lesson_are_reported_until_learned(self):
         self.command_fails("npm test", session="s1")
@@ -295,6 +352,26 @@ class RepeatedFailureNoticeTest(FailureTest):
         self.nsit("learn", "Run tests with pnpm test", "--why", "npm has no test script",
                   env={"NSIT_SESSION_ID": "s2"})
         self.assertNotIn("failed in", self.start())
+
+    def test_a_lesson_learned_in_the_session_that_shows_the_notice_stops_it(self):
+        self.two_sessions_fail()
+        self.assertIn(self.NOTICE, self.start())
+        r = self.nsit("learn", "Run tests with pnpm test", "--why", "npm has no test script",
+                      env={"NSIT_SESSION_ID": "new"})
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(self.ledger()["rules"][0]["source"]["command"], "npm test")
+        notices = self.start()
+        self.assertNotIn("`npm test` failed", notices)
+        self.assertIn("`git push` failed", notices)
+
+    def test_failed_from_the_notice_stops_it(self):
+        self.two_sessions_fail()
+        self.start()
+        r = self.nsit("learn", "Pull with rebase first", "--why", "the remote moves on",
+                      "--failed", "git push", env={"NSIT_SESSION_ID": "fresh"})
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(self.ledger()["rules"][0]["source"]["error"], "rejected: non-fast-forward")
+        self.assertNotIn("`git push` failed", self.start())
 
     def test_at_most_three_are_reported(self):
         for i in range(5):

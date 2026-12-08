@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import re
+import shlex
 
 from .. import ledger, persist, state
+from ..cli import UsageError
 from ..registry import command, on
 from . import remember
-from ..related import is_plugin_call, normalise, related
+from ..related import is_plugin_call, normalise, related, shared_words
 
 COMMAND_LIMIT = 200
 SIGNATURE_LIMIT = 160
@@ -155,10 +157,16 @@ def repeated_failures(ctx):
                 if int(f.get("count") or 0) >= 2 and len(f.get("sessions") or []) >= 2
                 and normalise(f.get("command") or "") not in learned]
     repeated.sort(key=lambda f: (len(f.get("sessions") or []), f.get("last") or ""), reverse=True)
-    notices = [f"`{f.get('command')}` failed in {len(f.get('sessions') or [])} sessions ({f.get('signature')}) "
-               "and no lesson explains it. When you find how it works here, record it with nsit learn."
-               for f in repeated[:NOTICE_LIMIT]]
-    return {"context": "\n".join(notices)} if notices else None
+    shown = repeated[:NOTICE_LIMIT]
+    if not shown:
+        return None
+    state.update(ctx.project, ctx.session_id, lambda data: data.update(notified_failures=[
+        {"command": f.get("command") or "", "signature": f.get("signature") or ""} for f in shown]))
+    return {"context": "\n".join(
+        f"`{f.get('command')}` failed in {len(f.get('sessions') or [])} sessions ({f.get('signature')}) "
+        "and no lesson explains it. When you find how it works here, record it with "
+        f"nsit learn '<what works>' --why '<what failed>' --failed {shlex.quote(f.get('command') or '')}."
+        for f in shown)}
 
 
 LEARNED_BY = "Claude (learned from a failed command)"
@@ -168,21 +176,67 @@ def configure_learn(parser) -> None:
     parser.add_argument("text", metavar="WHAT_WORKS", help="what works here, as one sentence")
     parser.add_argument("--why", required=True, metavar="WHAT_FAILED",
                         help="what failed, and how it failed")
+    parser.add_argument("--failed", metavar="COMMAND",
+                        help="the command that failed, as it ran (default: the one the lesson's words name)")
     remember.add_rule_arguments(parser)
 
 
+def _candidates(data: dict) -> tuple:
+    """Failures a lesson in this session can explain, oldest first, as `{command, signature}`: those the
+    session-start notice named, then pending failures, then pending lessons. Also returns the pending ones."""
+    pending = [{"command": f.get("command") or "", "signature": f.get("signature") or ""}
+               for f in data.get("pending_failures") or []]
+    pending += [{"command": l.get("failed") or "", "signature": l.get("signature") or ""}
+                for l in data.get("pending_lessons") or []]
+    notified = [{"command": f.get("command") or "", "signature": f.get("signature") or ""}
+                for f in data.get("notified_failures") or []]
+
+    def unique(items):
+        seen, out = set(), []
+        for item in reversed(items):
+            key = normalise(item["command"])
+            if item["command"] and key not in seen:
+                seen.add(key)
+                out.append(item)
+        return out[::-1]
+
+    return unique(notified + pending), unique(pending)
+
+
+def _named_failure(project, failed: str, candidates: list) -> dict:
+    """The kept failure `--failed` names, matched after redaction, or a usage error."""
+    if not failed.strip() or "\n" in failed or "\r" in failed:
+        raise UsageError("nsit learn: --failed takes the one-line command that failed")
+    wanted = normalise(clip(failed, COMMAND_LIMIT))
+    known = candidates + sorted(ledger.load(project).get("failures") or [], key=lambda f: f.get("last") or "")
+    for item in reversed(known):
+        if normalise(item.get("command") or "") == wanted:
+            return {"command": item.get("command"), "signature": item.get("signature") or ""}
+    raise UsageError(f"nsit learn: --failed {wanted!r} matches no failed command kept here; name it as it ran "
+                     "(as the session-start notice shows it), or leave --failed out to keep a chat lesson")
+
+
+def _explained_failure(args, candidates: list, pending: list) -> dict | None:
+    """The failure whose command shares the most words with the lesson, newest first on a tie; with no
+    shared word, the only pending failure, if there is exactly one."""
+    words = f"{args.text} {args.why}"
+    scored = [(shared_words(c["command"], words), i, c) for i, c in enumerate(candidates)]
+    best = max(scored, key=lambda t: (t[0], t[1]), default=None)
+    if best is not None and best[0] > 0:
+        return best[2]
+    return pending[0] if len(pending) == 1 else None
+
+
 def run_learn(args, project) -> int:
-    """Keep a lesson whose source is the session's newest pending lesson, else its newest failure."""
+    """Keep a lesson whose source is the failure it explains, or the chat when that is unclear."""
     sid = remember.session_id()
-    data = state.load(project, sid)
-    lessons = data.get("pending_lessons") or []
-    failures = data.get("pending_failures") or []
-    if lessons:
-        source = {"type": "failure", "session": sid, "command": lessons[-1].get("failed"),
-                  "error": lessons[-1].get("signature")}
-    elif failures:
-        source = {"type": "failure", "session": sid, "command": failures[-1].get("command"),
-                  "error": failures[-1].get("signature")}
+    candidates, pending = _candidates(state.load(project, sid))
+    if args.failed is not None:
+        failure = _named_failure(project, args.failed, candidates)
+    else:
+        failure = _explained_failure(args, candidates, pending)
+    if failure is not None:
+        source = {"type": "failure", "session": sid, "command": failure["command"], "error": failure["signature"]}
     else:
         source = {"type": "chat", "session": sid}
     if (args.quote or "").strip():
@@ -190,13 +244,14 @@ def run_learn(args, project) -> int:
     if not (args.by or "").strip():
         args.by = LEARNED_BY
     code = remember.keep(project, "lesson", args, source)
-    if code == 0 and sid and source["type"] == "failure":
-        learned = source["command"]
+    if code == 0 and sid:
+        learned = normalise(failure["command"]) if failure else None
 
         def change(data):
             data["pending_lessons"] = []
-            data["pending_failures"] = [f for f in data.get("pending_failures") or []
-                                        if f.get("command") != learned]
+            for key in ("pending_failures", "notified_failures"):
+                if key in data:
+                    data[key] = [f for f in data[key] or [] if normalise(f.get("command") or "") != learned]
 
         state.update(project, sid, change)
     return code
