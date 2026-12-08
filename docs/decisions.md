@@ -11,6 +11,8 @@ What was decided, what was weighed against it, and why. The full question-by-que
 
 ## D2. Recording never waits for a permission prompt
 - **Chosen:** the plugin's `PreToolUse` hook approves its own `nsit` command and adds the session id and project root to it. The approval is narrow: no pipes, chaining, redirection, `$` or back-ticks outside single quotes. Anything else goes through the normal permission flow.
+- **The approved command runs the plugin's own binary by absolute path**, not whatever `nsit` comes first on `PATH`, so the approval can never run another program of that name.
+- **A call that asks to disable the sandbox (`dangerouslyDisableSandbox`) is not approved**; it goes through the normal permission flow.
 - **Rejected:**
   - An MCP server: a long-running process, and it still needs approval.
   - Claude editing the memory file itself: it needs approval, and the format drifts.
@@ -78,6 +80,13 @@ What was decided, what was weighed against it, and why. The full question-by-que
 ## D14. Kick-off ideas that were weighed and dropped
 - **A plugin-held `GUIDELINES.md`, injected with every prompt and rewritten after every reply.** The plugin folder is shared by every project and replaced on update. A whole-file injection ignores scope. A rewrite every turn costs a tool call each time, and drifts.
 - **An auto-maintained `AGENTS.md` block with stack, libraries, glossary and directories.** It restates what Claude can read itself, and it goes stale. Project facts are detected and used for the stale-instruction checks instead.
+
+## D15. Decided during delivery, after independent reviews
+- **One failing feature never silences the others.** Each hook handler runs on its own; an error is logged with the feature's name and its contribution is skipped. The first design said "on any exception, answer nothing"; review showed that would drop the protocol and every block on one bug.
+- **Patterns are validated, never redacted.** Globs and regexes for scope and enforcement are stored byte-for-byte. A pattern that redaction would change is refused with a message, because a silently rewritten pattern leaves a rule that looks scoped or enforced but is not.
+- **Redact, then cap.** Capping first could cut a secret in half and keep the half.
+- **A turn counts as recorded only after the command succeeded**, seen in `PostToolUse` on the rewritten command, not when it was approved.
+- **Python runs with `-E -s` and without the current folder on `sys.path`**, which is what `-I` does, because Python 2 rejects `-I` before the version check can run and print the off message.
 
 ## Open risks
 - A Stop gate false positive costs one short extra turn.

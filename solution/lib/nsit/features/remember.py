@@ -13,7 +13,7 @@ from ..registry import command, rule_options
 def git_user(project) -> str | None:
     try:
         out = subprocess.run(["git", "-C", str(project.root), "config", "user.name"],
-                             capture_output=True, text=True, timeout=5)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     name = out.stdout.strip()
@@ -66,7 +66,6 @@ def keep(project, kind: str, args, source: dict) -> int:
         redacted = redacted or saved != rule
         rule.clear()
         rule.update(saved)
-    render.render(project, ledger.load(project))
     target = render.file_for(project, saved)
     where = project.rel(target) if target else project.rel(project.ledger)
     print(f"Kept {saved['id']} in {where}:")

@@ -59,6 +59,8 @@ def _redact_value(m) -> str:
 
 
 _CANDIDATE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{32,}(?![A-Za-z0-9+/=_-])")
+# Session and request ids: identifiers the record needs, not credentials.
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _UNIT = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+")
 
 
@@ -81,7 +83,9 @@ def _word_like(part: str) -> bool:
 
 
 def _word_like_segment(segment: str) -> bool:
-    """Kebab-case, snake_case and CamelCase names are words; so is an empty segment."""
+    """Kebab-case, snake_case and CamelCase names are words; so are a UUID and an empty segment."""
+    if _UUID.fullmatch(segment):
+        return True
     return all(_word_like(part) for part in re.split(r"[-_]", segment) if part)
 
 

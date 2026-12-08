@@ -114,13 +114,19 @@ class RememberTest(ProjectTest):
 
     def test_concurrent_writers_lose_nothing(self):
         env = base_env(NSIT_PROJECT_DIR=str(self.root))
-        procs = [subprocess.Popen([str(NSIT), "remember", f"Rule {i}", "--why", "x"], env=env,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                 for i in range(8)]
-        for p in procs:
-            p.wait(timeout=30)
-        ids = sorted(int(r["id"][1:]) for r in self.ledger()["rules"])
-        self.assertEqual(ids, list(range(1, 9)))
+        for attempt in range(3):
+            with self.subTest(attempt=attempt):
+                procs = [subprocess.Popen([str(NSIT), "remember", f"Rule {attempt}-{i}", "--why", "x"],
+                                          env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                         for i in range(8)]
+                for p in procs:
+                    _, err = p.communicate(timeout=30)
+                    self.assertEqual(p.returncode, 0, err)
+                count = 8 * (attempt + 1)
+                ids = sorted(int(r["id"][1:]) for r in self.ledger()["rules"])
+                self.assertEqual(ids, list(range(1, count + 1)))
+                rendered = self.rule_file.read_text()
+                self.assertEqual([f"[r{n}]" in rendered for n in ids], [True] * count)
 
     def test_project_root_found_by_walking_up_from_cwd(self):
         sub = self.root / "src" / "deep"

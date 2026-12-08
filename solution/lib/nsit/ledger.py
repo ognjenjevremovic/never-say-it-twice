@@ -1,7 +1,6 @@
 """The ledger store: the only reader-writer of `.claude/never-say-it-twice/memory.json`."""
 from __future__ import annotations
 
-import fcntl
 import json
 from contextlib import contextmanager
 
@@ -38,18 +37,19 @@ def load(project: Project) -> dict:
 
 @contextmanager
 def transaction(project: Project):
-    """Load the ledger under an exclusive lock, yield it, and save it atomically if it changed."""
-    state = persist.ensure_state(project)
-    with open(state / "memory.lock", "a") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
-            data = load(project)
-            before = json.dumps(data, sort_keys=True)
-            yield data
-            if json.dumps(data, sort_keys=True) != before:
-                persist.write_json(project, project.ledger, data)
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    """Load the ledger under an exclusive lock and yield it; save it atomically if it changed.
+
+    The rule files are rebuilt before the lock is released, so they always match the saved ledger.
+    """
+    from . import render
+
+    with persist.locked(project, "memory.lock"):
+        data = load(project)
+        before = json.dumps(data, sort_keys=True)
+        yield data
+        if json.dumps(data, sort_keys=True) != before:
+            persist.write_json(project, project.ledger, data)
+        render.render(project, persist.redact_all(data))
 
 
 def next_id(data: dict) -> str:

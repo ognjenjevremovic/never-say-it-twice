@@ -1,7 +1,7 @@
 """Session start: bring the rule files up to date and tell Claude how memory works here."""
 from __future__ import annotations
 
-from .. import ledger, persist, render, state
+from .. import ledger, persist, state
 from ..paths import LEDGER, RULE_FILE
 from ..registry import on
 
@@ -16,7 +16,8 @@ person, even in passing ("use pnpm", "we call customers members", "leave checkou
 A rule is recorded with: nsit remember '<the rule as one sentence>' --why '<their reason>'
 Arguments go in single quotes (an apostrophe inside is written '\\''). When no reason was given, the reason is 'reason not given'; reasons are not \
 invented. --quote '<their words>' keeps what they said; --by '<name>' credits someone other than the git user. \
-The plugin approves its own nsit calls, so recording needs no permission prompt.
+The plugin approves an nsit call that is its own command, so it runs without a permission prompt; \
+one chained with `;`, `&&` or a pipe waits for the person's approval instead.
 
 Other commands: nsit learn '<what works>' --why '<what failed>' keeps a lesson after a failed command and the one \
 that worked; nsit retire <id> --why '<reason>' ends a rule that no longer holds; nsit list shows the kept rules; \
@@ -26,7 +27,8 @@ nsit help lists every option."""
 def refresh(ctx):
     persist.ensure_state(ctx.project)
     state.prune(ctx.project)
-    render.render(ctx.project, ledger.load(ctx.project))
+    with ledger.transaction(ctx.project):
+        pass  # a transaction re-renders the rule files under the ledger lock
     return None
 
 
