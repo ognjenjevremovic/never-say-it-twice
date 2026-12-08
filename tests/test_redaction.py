@@ -39,7 +39,7 @@ class RedactionTest(ProjectTest):
         for name, secret in SECRETS.items():
             with self.subTest(name):
                 r = self.nsit("remember", f"Connect the {name} service with {secret} on staging",
-                              "--why", f"ops said {secret}", "--quote", f"use {secret}",
+                              "--why", f"ops said {secret}", "--quote", f"use {secret}", "--force-new",
                               env={"NSIT_SESSION_ID": "s1"})
                 self.assertEqual(r.code, 0, r)
                 self.assertIn("[redacted]", r.out)
@@ -53,7 +53,8 @@ class RedactionTest(ProjectTest):
             with self.subTest(name):
                 secret = SECRETS[name]
                 r = self.nsit("remember", f"{fill} {secret}", "--why", f"{fill} {secret}",
-                              "--quote", f"{fill} {secret}", "--by", "Grace")
+                              "--quote", f"{fill} {secret}", "--by", "Grace",
+                              "--force-new")
                 self.assertEqual(r.code, 0, r)
                 self.assertIn("looked like a secret", r.out)
                 prefix = secret[:6]
@@ -66,7 +67,7 @@ class RedactionTest(ProjectTest):
         for text in ("api_key: Abc123xyz", "client_secret=topsecretvalue", "DB_PASSWORD=letmein1",
                      "token: tok-998877", "auth = opensesame", "Authorization: Basic dXNlcjpwYXNz"):
             with self.subTest(text):
-                r = self.nsit("remember", f"Staging uses {text}", "--why", "x")
+                r = self.nsit("remember", f"Staging uses {text}", "--why", "x", "--force-new")
                 rule = self.ledger()["rules"][-1]
                 value = re.split(r"[:=]\s*", text, maxsplit=1)[1]
                 self.assertNotIn(value, rule["text"])

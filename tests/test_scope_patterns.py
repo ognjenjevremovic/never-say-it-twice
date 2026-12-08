@@ -16,7 +16,7 @@ class PatternsAreNeverRedactedTest(ProjectTest):
                      "apps/web/src/features/checkout2/PaymentFormV2Container.tsx"):
             with self.subTest(glob=glob):
                 r = self.nsit("remember", "Keep generated code untouched", "--why", "it is regenerated",
-                              "--paths", glob)
+                              "--paths", glob, "--force-new")
                 self.assertEqual(r.code, 0, r)
                 rule = self.ledger()["rules"][-1]
                 self.assertEqual(rule["scope"]["paths"], [glob])
