@@ -117,3 +117,19 @@ class SameAsARealFailureTest(MaskedFailureTest):
         r = self.masked("npm test 2>&1 | tail -30", TAP_FAIL, session="sess-2")
         context = r.json()["hookSpecificOutput"]["additionalContext"]
         self.assertIn("Known: lesson r1: Run tests with npm run test:ci.", context)
+
+
+class FailThenFixTest(MaskedFailureTest):
+    def test_a_masked_failure_then_a_related_success_leaves_a_lesson_learn_records_from_the_failure(self):
+        self.masked("npm test 2>&1 | tail -30", TAP_FAIL)
+        self.masked("npm run test:ci 2>&1 | tail -30", TAP_PASS)
+        (lesson,) = self.session()["pending_lessons"]
+        self.assertEqual((lesson["failed"], lesson["signature"], lesson["fixed"]),
+                         ("npm test 2>&1 | tail -30", "# fail 1", "npm run test:ci 2>&1 | tail -30"))
+        r = self.nsit("learn", "Run the tests with npm run test:ci", "--why", "npm test fails without CI settings",
+                      env={"NSIT_SESSION_ID": "sess-1"})
+        self.assertEqual(r.code, 0, r)
+        (rule,) = self.ledger()["rules"]
+        self.assertEqual(rule["source"]["type"], "failure")
+        self.assertEqual((rule["source"]["command"], rule["source"]["error"]), ("npm test 2>&1 | tail -30", "# fail 1"))
+        self.assertEqual(self.session()["pending_lessons"], [])
