@@ -9,54 +9,29 @@ import argparse
 import os
 import re
 
-from .. import globs, guard, ledger
+from .. import globs, guard, ledger, patterns
 from ..persist import log_error
 from ..redact import redact
 from ..registry import on, rule_option, rule_sentence
 
 
-SECRET_SHAPED = "This pattern looks like it holds a secret; write it without the secret."
-
-
-def _unredacted(value: str) -> str:
-    """Patterns are validated, never redacted: a redacted pattern would match something else."""
-    if redact(value) != value:
-        raise argparse.ArgumentTypeError(SECRET_SHAPED)
-    return value
-
-
 def _regex(value: str) -> str:
-    _unredacted(value)
-    if not value.strip():
-        raise argparse.ArgumentTypeError("the pattern must not be empty")
+    """Patterns are validated, never redacted: a redacted pattern would match something else."""
     try:
+        patterns.check_one_line(value, "a regular expression")
+        if not value.strip():
+            raise ValueError("the pattern must not be empty")
         re.compile(value)
+        return patterns.check_secret_free(value)
     except re.error as exc:
         raise argparse.ArgumentTypeError(f"not a valid regular expression ({exc}): {value!r}")
-    return value
-
-
-def _top_level_split(text: str) -> list:
-    """`a,{b,c}` is two globs, not three."""
-    parts, level, piece = [], 0, ""
-    for c in text:
-        if c == "," and level == 0:
-            parts.append(piece)
-            piece = ""
-            continue
-        level += (c == "{") - (c == "}")
-        piece += c
-    return parts + [piece]
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc))
 
 
 def _globs(value: str) -> list:
-    items = [g.strip() for g in _top_level_split(value)]
-    if not all(items):
-        raise argparse.ArgumentTypeError(f"an empty glob: {value!r}")
-    for item in items:
-        _unredacted(item)
     try:
-        return globs.validate(items)
+        return globs.parse(value)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc))
 

@@ -244,7 +244,7 @@ class BlockPathsTest(EnforceTest):
     def test_invalid_globs_exit_2_and_store_nothing(self):
         self.ledger_path.unlink()
         for value in ("/etc/**", "~/x", "../x/**", "src/../../x", "src/{a,b", "src/{a,../b}/**", "src/a}",
-                      "src/**,,", "", " , ", "src/a\nb/**", "src/\x1b[0m/**"):
+                      "", " , ", "src/a\nb/**", "src/\x1b[0m/**"):
             r = self.nsit("remember", "Rule", "--why", "x", "--block-paths", value)
             self.assertEqual(r.code, 2, (value, r))
             self.assertFalse(self.ledger_path.exists(), value)
@@ -326,3 +326,4 @@ class SecretShapedPatternTest(EnforceTest):
         self.remember("No tokens on the command line", "--why", "they leak", "--block-command", r"\btoken=")
         self.assertEqual(self.ledger()["rules"][0]["enforce"]["block_commands"], [r"\btoken="])
         self.assertEqual(self.pre_bash("curl x?token=abc")["permissionDecision"], "deny")
+

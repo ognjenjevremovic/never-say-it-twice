@@ -33,19 +33,20 @@ def source_words(rule: dict) -> str:
 
 
 def rule_line(rule: dict) -> str:
-    """`- <text> Why: <why>.[ <feature sentences>] (<by>, <YYYY-MM-DD>, <source in words>[, more]) [<id>]`"""
+    """`- <text> Why: <why>. (<by>, <YYYY-MM-DD>, <source in words>[, more]) [<id>]`"""
     details = [rule.get("by") or "the person", str(rule.get("created", ""))[:10], source_words(rule)]
     for describe in registry.rule_word_functions():
         words = describe(rule)
         if words:
             details.append(words)
-    sentences = [_sentence(rule.get("text", "")), "Why: " + _sentence(rule.get("why", ""))]
-    sentences += [_sentence(s) for s in (d(rule) for d in registry.rule_sentence_functions()) if s]
+    sentences = [_sentence(rule.get("text", "")), f"Why: {_sentence(rule.get('why', ''))}"]
+    sentences += [s for s in (describe(rule) for describe in registry.rule_sentence_functions()) if s]
     return f"- {' '.join(sentences)} ({', '.join(details)}) [{rule.get('id')}]"
 
 
 def is_everywhere(rule: dict) -> bool:
-    return not (rule.get("scope") or {}).get("paths")
+    scope = rule.get("scope") or {}
+    return not (scope.get("paths") or scope.get("commands") or scope.get("prompts"))
 
 
 HEADER = (
@@ -72,7 +73,7 @@ def main_file_text(rules: list) -> str | None:
 
 
 def render(project: Project, data: dict) -> list:
-    """Rewrite the always-loaded rule file. Returns the files changed (written or removed)."""
+    """Rewrite the always-loaded rule file and the files features own. Returns the files changed (written or removed)."""
     rules = [r for r in data.get("rules", []) if r.get("status") == "active" and is_everywhere(r)]
     text = main_file_text(rules)
     changed = []
@@ -81,8 +82,16 @@ def render(project: Project, data: dict) -> list:
             changed.append(project.rule_file)
     elif persist.write_text(project, project.rule_file, text):
         changed.append(project.rule_file)
+    for render_files, _locate in registry.rule_file_functions():
+        changed.extend(render_files(project, data))
     return changed
 
 
 def file_for(project: Project, rule: dict):
-    return project.rule_file if is_everywhere(rule) else None
+    if is_everywhere(rule):
+        return project.rule_file
+    for _render, locate in registry.rule_file_functions():
+        found = locate(project, rule)
+        if found:
+            return found
+    return None
