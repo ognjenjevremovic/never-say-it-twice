@@ -254,7 +254,7 @@ class BlockPathsTest(EnforceTest):
         (self.root / "src").mkdir()
         (self.root / "src/checkout").symlink_to("../shared/checkout")
         self.assertEqual(self.pre_edit(str(self.root / "src/checkout/a.ts"))["permissionDecision"], "deny")
-        self.remember("Leave shared alone", "--why", "x", "--block-paths", "shared/**", "--force-new")
+        self.remember("Leave shared alone", "--why", "x", "--block-paths", "shared/**")
         (self.root / "app").symlink_to("shared")
         self.assertIn("rule r2", self.pre_edit("app/checkout/b.ts")["permissionDecisionReason"])
 
@@ -299,7 +299,7 @@ class BlockPathsTest(EnforceTest):
 class InactiveRuleTest(EnforceTest):
     def test_a_rule_that_is_not_active_never_blocks_or_counts(self):
         self.remember("Never npm", "--why", "x", "--block-command", r"\bnpm\b", "--block-paths", "src/**")
-        self.remember("Use pnpm", "--why", "x", "--detect-command", r"\bnpm\b")
+        self.remember("Use pnpm", "--why", "x", "--detect-command", r"\bnpm\b", "--force-new")
         data = self.ledger()
         data["rules"][0]["status"] = "ended"
         data["rules"][1]["status"] = "replaced"

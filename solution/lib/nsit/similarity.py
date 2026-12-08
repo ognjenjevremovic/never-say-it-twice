@@ -19,17 +19,47 @@ please should must shall will would can could may might do does did just also al
 very really
 """.split())
 
-# Each family: the words that name its members (word -> member), and words a text must hold for its
-# members to count ("single" names a kind of quote only next to "quotes").
+PACKAGES = ("install", "installs", "installing", "installed", "package", "packages", "dependency",
+            "dependencies", "deps", "lockfile", "lockfiles", "workspace", "workspaces")
+
+
+class Family:
+    """Alternatives: `names` maps a word to its member; a member in `gated` counts only next to a word of
+    `context` ("single" names a kind of quote only next to "quotes"); `subjects` are words that say two texts
+    naming different members are about the same thing (installing packages, running tests)."""
+
+    def __init__(self, names: dict, subjects=(), context=(), gated=()):
+        self.names, self.subjects, self.context, self.gated = names, frozenset(subjects), frozenset(context), \
+            frozenset(gated)
+
+    def members(self, words) -> list:
+        """The members the words name, in the order they first appear."""
+        found, seen = [], set(words)
+        for word in (part for w in words for part in w.split()):  # a back-ticked command counts too
+            member = self.names.get(word)
+            if member and member not in found and (member not in self.gated or seen & self.context):
+                found.append(member)
+        return found
+
+
+def _same(*words) -> dict:
+    return {w: w for w in words}
+
+
 FAMILIES = [
-    ({w: w for w in ("npm", "pnpm", "yarn", "bun")}, ()),
-    ({w: w for w in ("jest", "vitest", "mocha")}, ()),
-    ({"tab": "tabs", "tabs": "tabs", "space": "spaces", "spaces": "spaces"}, ()),
-    ({"single": "single", "double": "double"}, ("quote", "quotes")),
-    ({w: w for w in ("pip", "poetry", "uv", "pipenv")}, ()),
-    ({"rest": "rest", "graphql": "graphql"}, ()),
-    ({"class": "class", "function": "function"}, ("component", "components")),
+    Family(_same("npm", "pnpm", "yarn", "bun"), PACKAGES + ("script", "scripts")),
+    Family(_same("jest", "vitest", "mocha"), ("test", "tests", "testing", "spec", "specs", "unit")),
+    Family({"tab": "tabs", "tabs": "tabs", "space": "spaces", "spaces": "spaces"},
+           ("indent", "indents", "indentation", "indenting")),
+    Family(_same("single", "double"), ("quote", "quotes", "string", "strings"), ("quote", "quotes"),
+           ("single", "double")),
+    Family(_same("pip", "poetry", "uv", "pipenv"), PACKAGES + ("venv", "virtualenv", "environment")),
+    Family(_same("rest", "graphql"), ("api", "apis", "endpoint", "endpoints"), ("api", "apis"), ("rest",)),
+    Family(_same("class", "function"), ("component", "components"), ("component", "components"),
+           ("class", "function")),
 ]
+# Words that make a text about the whole project rather than one part of it: "use yarn for everything".
+GENERAL = frozenset("everything anything all project repo repository here always".split())
 
 _TICKED = re.compile(r"`([^`]+)`")
 _PUNCTUATION = re.compile(r"[^\w\s./-]")
@@ -39,7 +69,7 @@ NOT = "not"
 NEGATIONS = frozenset("not no never dont doesnt didnt cannot cant shouldnt wont isnt arent".split())
 NEGATION_PHRASES = {("instead", "of"), ("rather", "than")}
 PREFER = frozenset("prefer prefers preferred favor favour choose".split())
-GENERIC_VERBS = frozenset("use run add keep make".split())
+GENERIC_VERBS = frozenset("use run add keep make leave prefer".split())
 
 
 def _words(text: str) -> list:
@@ -81,17 +111,7 @@ def tokens(text: str) -> set:
 
 def _family_order(words: list) -> tuple:
     """For each family, its members in the order the text first names them."""
-    found = set(words)
-    orders = []
-    for names, context in FAMILIES:
-        order = []
-        if not context or found & set(context):
-            for word in words:
-                member = names.get(word)
-                if member and member not in order:
-                    order.append(member)
-        orders.append(tuple(order))
-    return tuple(orders)
+    return tuple(tuple(family.members(words)) for family in FAMILIES)
 
 
 def direction(text: str) -> tuple:
@@ -115,27 +135,37 @@ def duplicate(a: str, b: str) -> bool:
     return len(ta & tb) / len(ta | tb) >= DUPLICATE_AT and direction(a) == direction(b)
 
 
-def _members(token_set: set, family) -> set:
-    names, context = family
-    words = {w for t in token_set for w in t.split()}
-    if context and not words & set(context):
-        return set()
-    return {names[w] for w in words if w in names}
+def _salient(words: list) -> set:
+    """The tokens that say what a text is about: no stop words, negations, generic verbs or family members."""
+    named = {w for family in FAMILIES for w in words if family.names.get(w) in family.members(words)}
+    return {w for w in words if w not in STOP_WORDS and w != NOT and w not in GENERIC_VERBS and w not in named}
+
+
+def _same_subject(family: Family, sa: set, sb: set) -> bool:
+    """Whether two texts naming different members of a family are about the same thing: they share a salient
+    word, both name the family's subject, or one is about the whole project and the other about it or its subject."""
+    if sa & sb:
+        return True
+    general_a, general_b = sa <= GENERAL, sb <= GENERAL
+    subject_a, subject_b = bool(sa & family.subjects), bool(sb & family.subjects)
+    return (subject_a and subject_b) or (general_a and (general_b or subject_b)) or (general_b and subject_a)
 
 
 def related(a: str, b: str) -> bool:
-    ta, tb = tokens(a), tokens(b)
+    """Nearly the same words (a duplicate or a reversal); or at least two shared salient tokens covering half
+    of the shorter text's; or different members of one family about the same subject."""
+    wa, wb = _words(a), _words(b)
+    ta, tb = set(normalise(a)), set(normalise(b))
     if not ta or not tb:
         return False
-    shared = ta & tb
-    if len(shared) / len(ta | tb) >= DUPLICATE_AT:
+    if len(ta & tb) / len(ta | tb) >= DUPLICATE_AT:
         return True
-    if len(shared) >= 2 and len(shared) / min(len(ta), len(tb)) >= RELATED_AT:
+    sa, sb = _salient(wa), _salient(wb)
+    shared = sa & sb
+    if len(shared) >= 2 and len(shared) / min(len(sa), len(sb)) >= RELATED_AT:
         return True
-    if not shared:
-        return False
     for family in FAMILIES:
-        ma, mb = _members(ta, family), _members(tb, family)
-        if ma and mb and ma != mb:
+        ma, mb = set(family.members(wa)), set(family.members(wb))
+        if ma and mb and ma != mb and _same_subject(family, sa, sb):
             return True
     return False

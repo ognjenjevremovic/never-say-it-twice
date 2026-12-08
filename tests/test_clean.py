@@ -113,6 +113,14 @@ class RelatedRuleTest(CleanTest):
         self.assertEqual(r.code, 2, r)
         self.assert_unchanged()
 
+    def test_rules_that_share_only_generic_words_are_kept_without_options(self):
+        for first, second in (("Use pnpm, not npm", "Use ruff, not flake8"),
+                              ("Never commit to main", "Never commit secrets")):
+            with self.subTest(second):
+                self.assertEqual(self.remember(first, "--force-new").code, 0)
+                r = self.remember(second)
+                self.assertEqual(r.code, 0, r)
+
     def test_an_unrelated_rule_is_kept_without_options(self):
         r = self.remember("Write tests next to the code they cover")
         self.assertEqual(r.code, 0, r)
@@ -149,6 +157,15 @@ class RelatedLineTest(CleanTest):
         self.assertNotIn("CLAUDE.md:7", r.out, "fenced code is not an instruction line")
         self.assertIn(self.ADVICE, r.out)
         self.assertFalse(self.ledger_path.exists())
+
+    def test_a_line_sharing_only_generic_or_family_words_is_not_listed(self):
+        self.write("CLAUDE.md", "# Project\n\n- Do not try the plugin in this repo; use ./try-plugin on another "
+                                "project.\n- Yarn is the name of our build cat.\n")
+        for rule in ("Use pnpm, not npm", "Use pnpm, not yarn", "Use unittest, not pytest"):
+            with self.subTest(rule):
+                r = self.remember(rule)
+                self.assertEqual(r.code, 0, r)
+                self.assertEqual(self.nsit("retire", self.ledger()["rules"][-1]["id"], "--why", "x").code, 0)
 
     def test_force_new_keeps_the_rule_and_the_line(self):
         self.write("CLAUDE.md", CLAUDE_MD)

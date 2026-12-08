@@ -19,14 +19,14 @@ CASES = [
     ("Write tests next to the code they cover", "Keep the CSS in one stylesheet per page", NEITHER),
     ("Use pnpm", "use PNPM!", DUPLICATE),
     ("Use pnpm, not yarn", "Use yarn for everything", RELATED),
-    ("Use npm", "Prefer yarn", NEITHER),
+    ("Use npm", "Prefer yarn", RELATED),  # both about the package manager in general
     ("Use bun for scripts", "Use npm", RELATED),
     ("Run the tests with jest", "Tests use vitest", RELATED),
     ("Indent with tabs", "Indent with two spaces", RELATED),
     ("Use single quotes in strings", "Prefer double quotes", RELATED),
     ("Use single files", "Prefer double checks", NEITHER),
     ("Install with pip", "Install with poetry", RELATED),
-    ("Install with pip", "Manage dependencies with poetry", NEITHER),  # no token in common
+    ("Install with pip", "Manage dependencies with poetry", RELATED),  # both about dependencies
     ("The API is REST", "Expose the API over GraphQL", RELATED),
     ("Write function components", "Class components are fine for legacy screens", RELATED),
     ("Name branches after the ticket", "Squash commits before merging", NEITHER),
@@ -48,6 +48,17 @@ CASES = [
     ("Don't commit generated files to the repo", "Commit generated files to the repo", RELATED),
     ("No semicolons in the TypeScript sources", "Semicolons in the TypeScript sources", RELATED),
     ("Do not mock the database in unit tests", "Never mock the database in the unit tests", DUPLICATE),
+    # No refusal from incidental overlap: generic verbs, negations and family words alone (REVIEW-06 I1).
+    ("Use pnpm, not npm", "Use ruff, not flake8", NEITHER),
+    ("Use pnpm, not npm", "Use unittest, not pytest", NEITHER),
+    ("Never commit to main", "Never commit secrets", NEITHER),
+    ("Keep the rest of the config unchanged", "Keep the API on GraphQL", NEITHER),
+    ("Leave checkout alone", "Leave shared alone", NEITHER),
+    ("Use pnpm, not npm", "Do not try the plugin in this repo; use ./try-plugin on another project.", NEITHER),
+    ("Use pnpm, not yarn", "Yarn is the name of our build cat", NEITHER),
+    ("Use npm for the docs site", "Run the tests with jest", NEITHER),
+    ("Add pnpm to the toolchain", "Make sure jest runs", NEITHER),
+    ("Install packages with `pnpm install`", "Use npm", RELATED),
 ]
 
 
