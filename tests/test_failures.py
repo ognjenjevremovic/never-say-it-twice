@@ -285,6 +285,9 @@ class LearnTest(FailureTest):
             r = self.learn("Use pnpm", "--why", "x", "--failed", failed)
             self.assertEqual(r.code, 2, (failed, r))
             self.assertIn("--failed", r.err)
+        for failed in ("npm test\nrm -rf /", "npm test\x1b[2K", "npm test\r"):
+            r = self.learn("Use pnpm", "--why", "x", "--failed", failed)
+            self.assertIn("one line", r.err, repr(failed))
         self.assertEqual(self.ledger()["rules"], [])
 
     def test_failed_is_redacted_before_it_is_matched_and_kept(self):

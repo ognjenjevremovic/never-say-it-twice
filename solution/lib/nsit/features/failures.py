@@ -17,7 +17,7 @@ import hashlib
 import re
 import shlex
 
-from .. import ledger, persist, render, state
+from .. import ledger, patterns, persist, render, state
 from ..cli import UsageError
 from ..redact import redact
 from ..registry import command, on
@@ -244,8 +244,12 @@ def _candidates(data: dict) -> tuple:
 
 def _named_failure(project, failed: str, candidates: list) -> dict:
     """The kept failure `--failed` names, matched after redaction, or a usage error."""
-    if not failed.strip() or "\n" in failed or "\r" in failed:
-        raise UsageError("nsit learn: --failed takes the one-line command that failed")
+    if not failed.strip():
+        raise UsageError("nsit learn: --failed takes the command that failed")
+    try:
+        patterns.check_one_line(failed, "--failed")
+    except ValueError as exc:
+        raise UsageError(f"nsit learn: {exc}")
     wanted = command_key(failed)
     known = candidates + sorted(ledger.load(project).get("failures") or [], key=lambda f: f.get("last") or "")
     for item in reversed(known):
