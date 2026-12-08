@@ -21,6 +21,63 @@ class CleanTest(ProjectTest):
 
 
 class DuplicateTest(CleanTest):
+    RULE = "Leave the checkout folder alone"
+
+    def keep_first(self, *options: str):
+        self.assertEqual(self.remember(self.RULE, *options, why="redesign").code, 0)
+
+    def test_a_duplicate_that_adds_an_end_condition_updates_the_rule_and_says_so(self):
+        self.keep_first()
+        r = self.remember(self.RULE, "--until", "merged:redesign", why="redesign in progress")
+        self.assertEqual(r.code, 0, r)
+        self.assertIn("Already kept as r1; confirmed again, and updated with what this call adds: until.", r.out)
+        self.assertIn("Ends: until branch `redesign` is merged.", r.out)
+        (rule,) = self.ledger()["rules"]
+        self.assertEqual((rule["until"]["kind"], rule["until"]["value"]), ("merged", "redesign"))
+        self.assertEqual([h["event"] for h in rule["history"]], ["created", "confirmed", "updated"])
+        self.assertIn('why: "redesign in progress"', rule["history"][1]["detail"])
+        self.assertEqual(rule["history"][2]["detail"], "until was null")
+        self.assertIn("Ends: until branch `redesign` is merged.", self.rule_file.read_text())
+
+    def test_a_duplicate_that_adds_a_scope_or_enforcement_updates_the_rule(self):
+        self.keep_first()
+        r = self.remember(self.RULE, "--paths", "src/checkout/**", "--block-paths", "src/checkout/**")
+        self.assertEqual(r.code, 0, r)
+        self.assertIn("updated with what this call adds: scope, enforce.", r.out)
+        (rule,) = self.ledger()["rules"]
+        self.assertEqual(rule["scope"]["paths"], ["src/checkout/**"])
+        self.assertEqual(rule["enforce"]["block_paths"], ["src/checkout/**"])
+        self.assertEqual(rule["enforce"]["mode"], "block")
+        self.assertIn("scope was", rule["history"][-1]["detail"])
+
+    def test_a_duplicate_that_conflicts_is_refused_and_asks_for_nsit_update(self):
+        for first, second in ((("--until", "merged:redesign"), ("--until", "date:2027-01-01")),
+                              (("--paths", "api/**"), ("--paths", "web/**")),
+                              (("--block-command", r"\bgit push\b"), ("--block-command", r"\brm\b"))):
+            with self.subTest(second):
+                self.keep_first(*first)
+                before = self.ledger_path.read_bytes()
+                r = self.remember(self.RULE, *second)
+                self.assertEqual(r.code, 3, r)
+                self.assertIn("Already kept as r1, which says", r.out)
+                self.assertIn("nsit update r1", r.out)
+                self.assertEqual(self.ledger_path.read_bytes(), before)
+                self.assertEqual(self.nsit("retire", "r1", "--why", "next case").code, 0)
+                self.ledger_path.unlink()
+
+    def test_a_duplicate_that_repeats_its_options_is_only_confirmed(self):
+        self.keep_first("--until", "merged:redesign")
+        r = self.remember(self.RULE, "--until", "merged:redesign")
+        self.assertEqual(r.out.strip(), "Already kept as r1; confirmed again.")
+
+    def test_replaces_on_a_duplicate_replaces_it(self):
+        self.keep_first("--until", "merged:redesign")
+        r = self.remember(self.RULE, "--until", "date:2027-01-01", "--replaces", "r1")
+        self.assertEqual(r.code, 0, r)
+        old, new = self.ledger()["rules"]
+        self.assertEqual((old["status"], new["replaces"]), ("replaced", ["r1"]))
+        self.assertEqual((new["until"]["kind"], new["until"]["value"]), ("date", "2027-01-01"))
+
     def test_the_same_rule_twice_keeps_one_rule_with_a_confirmed_event(self):
         self.assertEqual(self.remember("Use pnpm to install packages", why="lockfile").code, 0)
         r = self.remember("Always use pnpm to install packages.", "--by", "Grace", "--quote", "pnpm, please",
@@ -69,10 +126,6 @@ class RelatedRuleTest(CleanTest):
                 self.assertNotIn("confirmed", r.out)
                 self.assertIn("--replaces", r.out)
 
-    def test_a_duplicate_with_another_scope_is_related(self):
-        r = self.remember("Use npm", "--paths", "web/**")
-        self.assertEqual(r.code, 3, r)
-        self.assert_unchanged()
 
     def test_replaces_ends_the_old_rule_links_both_and_renders_only_the_new_one(self):
         r = self.remember("Use pnpm, not npm", "--replaces", "r1", why="npm breaks the lockfile")
@@ -332,8 +385,8 @@ class CrossFileDuplicateTest(CleanTest):
 
     def test_a_human_line_and_a_kept_rule_are_compared_but_kept_rules_are_not(self):
         self.write("AGENTS.md", "Run the linter before every commit to main.\n")
-        self.assertEqual(self.remember("Run the linter before each commit to main", "--force-new").code, 0)
-        self.assertEqual(self.remember("Run the linter before every commit on main", "--paths", "web/**",
+        self.assertEqual(self.remember("Run the linter before each commit to the main branch", "--force-new").code, 0)
+        self.assertEqual(self.remember("Run the linter before every commit on main today", "--paths", "web/**",
                                        "--force-new").code, 0)
         found = self.stale()
         self.assertIn("- AGENTS.md:1: AGENTS.md:1 and .claude/rules/never-say-it-twice.md:9 say nearly the "

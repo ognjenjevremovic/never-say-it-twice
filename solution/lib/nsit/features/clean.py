@@ -9,6 +9,8 @@ when the always-on file grows past ALWAYS_ON_CAP rules.
 """
 from __future__ import annotations
 
+import copy
+import json
 import os
 import re
 from pathlib import Path
@@ -68,7 +70,65 @@ def _scope_key(rule: dict) -> tuple:
 def _confirm(existing: dict, rule: dict) -> None:
     quote = (rule.get("source") or {}).get("quote")
     detail = f"confirmed by {rule.get('by')}" + (f': "{quote}"' if quote else "")
+    if rule.get("why") and rule.get("why") != existing.get("why"):
+        detail += f'; why: "{rule["why"]}"'
     ledger.history(existing, "confirmed", redact(detail))
+
+
+# What a duplicate can add to the rule it confirms: (section, key, how it is shown).
+ADDABLE = (("until", None, "--until"), ("scope", "paths", "--paths"), ("scope", "commands", "--when-command"),
+           ("scope", "prompts", "--when-prompt"), ("enforce", "block_commands", "--block-command"),
+           ("enforce", "block_paths", "--block-paths"), ("enforce", "detect_commands", "--detect-command"))
+
+
+def _value(rule: dict, section: str, key):
+    value = rule.get(section)
+    if key is not None:
+        value = (value or {}).get(key)
+    return value or None
+
+
+def _same_value(a, b) -> bool:
+    if isinstance(a, dict) and isinstance(b, dict):  # an end condition: its kind and value, not its baseline
+        return (a.get("kind"), a.get("value")) == (b.get("kind"), b.get("value"))
+    return a == b
+
+
+def _shown_value(value) -> str:
+    if isinstance(value, dict):
+        return str(value.get("text") or value.get("value"))
+    return ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
+
+
+def _add_to(existing: dict, rule: dict) -> list:
+    """Give the confirmed rule what the new call adds (an end condition, scope, enforcement it lacks); returns
+    the sections changed. A value that differs from one the rule already has is refused."""
+    changed = copy.deepcopy(existing)
+    conflicts = []
+    for section, key, flag in ADDABLE:
+        new, old = _value(rule, section, key), _value(existing, section, key)
+        if new is None or _same_value(new, old):
+            continue
+        if old is not None:
+            conflicts.append(f"{flag} {_shown_value(old)} (this call gives {_shown_value(new)})")
+        elif key is None:
+            changed[section] = copy.deepcopy(new)
+        else:
+            changed.setdefault(section, {})[key] = copy.deepcopy(new)
+    if conflicts:
+        raise cli.Refused(
+            f"Already kept as {existing['id']}, which says " + "; ".join(conflicts) + ". Change it with "
+            f"nsit update {existing['id']} (the history keeps the old value), or run again with "
+            f"--replaces {existing['id']} to replace it.")
+    if (rule.get("enforce") or {}).get("mode") == "block" and "enforce" in changed:
+        changed["enforce"]["mode"] = "block"
+    sections = [s for s in ("until", "scope", "enforce") if changed.get(s) != existing.get(s)]
+    if sections:
+        ledger.history(existing, "updated", "; ".join(
+            f"{s} was {json.dumps(existing.get(s), ensure_ascii=False)}" for s in sections))
+        for section in sections:
+            existing[section] = changed[section]
+    return sections
 
 
 def _to_replace(data: dict, new: dict, args) -> list:
@@ -205,13 +265,18 @@ def check(project, data: dict, rule: dict, args):
     others = [r for r in ledger.active(data) if r is not rule]
     replaced = _to_replace(data, rule, args)
     targets = _line_targets(project, args, rule["text"])
-    same = next((r for r in others if _scope_key(r) == _scope_key(rule)
-                 and similarity.duplicate(r.get("text", ""), rule["text"])), None)
+    duplicates = sorted((r for r in others if similarity.duplicate(r.get("text", ""), rule["text"])),
+                        key=lambda r: _scope_key(r) != _scope_key(rule))
+    same = duplicates[0] if duplicates and duplicates[0] not in replaced else None
     if same is not None:
         data["rules"][:] = [r for r in data["rules"] if r is not rule]
         _confirm(same, rule)
+        added = _add_to(same, rule)
         notes = [f"Already kept as {same['id']}; confirmed again."]
-        notes += [_replace(old, same) for old in replaced if old is not same]
+        if added:
+            notes = [f"Already kept as {same['id']}; confirmed again, and updated with what this call adds: "
+                     f"{', '.join(added)}.", render.rule_line(same)]
+        notes += [_replace(old, same) for old in replaced]
         return notes + _remove_lines(project, targets, same)
     force = getattr(args, "force_new", False)
     refusal = []
