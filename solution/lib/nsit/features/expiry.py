@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 
-from .. import conditions
+from .. import conditions, ledger
 from ..paths import cli_project
 from ..registry import rule_option, rule_sentence
 
@@ -23,6 +23,24 @@ def _apply_until(rule: dict, until: dict) -> None:
 def ends_sentence(rule: dict):
     until = rule.get("until")
     return f"Ends: {until['text']}." if isinstance(until, dict) and until.get("text") else None
+
+
+def with_conditions(data: dict) -> list:
+    return [r for r in ledger.active(data) if isinstance(r.get("until"), dict)]
+
+
+def condition_report(project) -> list:
+    """One line per active rule with an end condition: `<id> <text>: met (<evidence>)` or `: not met`."""
+    lines = []
+    for rule in with_conditions(ledger.load(project)):
+        until = rule["until"]
+        if until.get("kind") == "manual":
+            result = "manual, end it with nsit retire"
+        else:
+            evidence = conditions.check(project, rule)
+            result = f"met ({evidence})" if evidence else "not met"
+        lines.append(f"{rule['id']} {until.get('text')}: {result}")
+    return lines
 
 
 def register():

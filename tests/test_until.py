@@ -77,3 +77,149 @@ class UntilOptionTest(GitProjectTest):
         self.assertEqual(r.code, 0, r)
         ledger = json.loads((outside / ".claude/never-say-it-twice/memory.json").read_text())
         self.assertIsNone(ledger["rules"][0]["until"]["baseline"])
+
+
+class ConditionTableTest(GitProjectTest):
+    """Each condition kind, met and unmet, read back through `nsit check`."""
+
+    def remember(self, condition: str) -> str:
+        r = self.nsit("remember", "Rule for " + condition, "--why", "x", "--until", condition)
+        self.assertEqual(r.code, 0, r)
+        return self.ledger()["rules"][-1]["id"]
+
+    def result(self, rule_id: str, project=None) -> str:
+        env = {"NSIT_PROJECT_DIR": str(project)} if project else None
+        r = self.nsit("check", env=env)
+        self.assertEqual(r.code, 0, r)
+        (line,) = [l for l in r.out.splitlines() if l.startswith(f"{rule_id} ")]
+        return line
+
+    def assertMet(self, rule_id: str, evidence: str = "", project=None):
+        line = self.result(rule_id, project)
+        self.assertIn(": met (", line)
+        self.assertIn(evidence, line)
+
+    def assertNotMet(self, rule_id: str, project=None):
+        self.assertTrue(self.result(rule_id, project).endswith(": not met"))
+
+    def test_branch_merged_with_commits(self):
+        rid = self.remember("merged:redesign")
+        self.git("checkout", "-q", "-b", "redesign")
+        tip = self.commit("redesign checkout")
+        self.git("checkout", "-q", "main")
+        self.assertNotMet(rid)
+        self.git("merge", "-q", "--ff-only", "redesign")
+        self.assertMet(rid, f"branch redesign ({tip}) is merged into HEAD")
+
+    def test_branch_just_created_at_head_is_not_met(self):
+        rid = self.remember("merged:redesign")
+        self.git("branch", "redesign")
+        self.commit("more work on main")
+        self.assertNotMet(rid)
+
+    def test_working_on_the_branch_itself_is_not_met(self):
+        self.git("checkout", "-q", "-b", "redesign")
+        rid = self.remember("merged:redesign")
+        self.commit("redesign step")
+        self.assertNotMet(rid)
+
+    def test_branch_deleted_after_merge_is_met_through_the_merge_subject(self):
+        rid = self.remember("merged:redesign")
+        self.git("checkout", "-q", "-b", "redesign")
+        self.commit("redesign checkout")
+        self.git("checkout", "-q", "main")
+        self.commit("main moves on")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge pull request #12 from ada/Redesign", "redesign")
+        self.git("branch", "-D", "redesign")
+        merge = self.git("rev-parse", "--short", "HEAD")
+        self.assertMet(rid, f"merge commit {merge}: Merge pull request #12 from ada/Redesign")
+
+    def test_a_merge_subject_before_the_rule_does_not_count(self):
+        self.commit("Merge branch 'redesign'")
+        rid = self.remember("merged:redesign")
+        self.assertNotMet(rid)
+
+    def test_new_tag_versus_pre_existing_one(self):
+        self.git("tag", "v1.0.0")
+        rid = self.remember("tag:v*")
+        self.assertNotMet(rid)
+        self.git("tag", "other-tag")
+        self.assertNotMet(rid)
+        self.git("tag", "v1.1.0")
+        self.assertMet(rid, "tag v1.1.0 was created")
+
+    def test_each_version_operator(self):
+        (self.root / "package.json").write_text('{"name": "app", "version": "2.1.0"}')
+        cases = [
+            (">=2.1.0", True), (">=2.2", False), (">2.0.9", True), (">2.1.0", False),
+            ("=2.1.0", True), ("=2.0.0", False), ("<=2.1.0", True), ("<=2.0.0", False),
+            ("<3", True), ("<2.1.0", False),
+        ]
+        ids = {self.remember("version:" + v): (v, met) for v, met in cases}
+        out = self.nsit("check").out
+        for rid, (version, met) in ids.items():
+            with self.subTest(version):
+                (line,) = [l for l in out.splitlines() if l.startswith(f"{rid} ")]
+                if met:
+                    self.assertIn(": met (version 2.1.0 in package.json)", line)
+                else:
+                    self.assertTrue(line.endswith(": not met"), line)
+
+    def test_version_from_pyproject(self):
+        (self.root / "pyproject.toml").write_text(
+            '[build-system]\nrequires = ["x"]\n\n[tool.poetry]\nname = "app"\nversion = "1.4.2"\n')
+        rid = self.remember("version:>=1.4")
+        self.assertMet(rid, "version 1.4.2 in pyproject.toml")
+        (self.root / "pyproject.toml").write_text('[project]\nname = "app"\nversion = "0.9.0"\n')
+        self.assertNotMet(rid)
+
+    def test_past_and_future_date(self):
+        past = self.remember("date:2020-01-01")
+        future = self.remember("date:2999-12-31")
+        self.assertMet(past, "today is ")
+        self.assertNotMet(future)
+
+    def test_exists_and_gone(self):
+        exists = self.remember("exists:src/new.py")
+        gone = self.remember("gone:src/old.py")
+        (self.root / "src").mkdir()
+        (self.root / "src" / "old.py").write_text("")
+        self.assertNotMet(exists)
+        self.assertNotMet(gone)
+        (self.root / "src" / "new.py").write_text("")
+        (self.root / "src" / "old.py").unlink()
+        self.assertMet(exists, "`src/new.py` exists")
+        self.assertMet(gone, "`src/old.py` is gone")
+
+    def test_commit_text_before_and_after_the_baseline(self):
+        self.commit("Drop the legacy importer")
+        rid = self.remember("commit:legacy importer")
+        self.assertNotMet(rid)
+        sha = self.commit("chore: remove LEGACY IMPORTER for good")
+        self.assertMet(rid, f'commit {sha} mentions "legacy importer"')
+
+    def test_manual_is_never_met(self):
+        rid = self.remember("the person says so")
+        self.assertTrue(self.result(rid).endswith(": manual, end it with nsit retire"))
+
+    def test_no_git_repo(self):
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        env = {"NSIT_PROJECT_DIR": str(plain)}
+        for condition in ("merged:redesign", "tag:v*", "commit:anything"):
+            self.assertEqual(self.nsit("remember", "R " + condition, "--why", "x",
+                                       "--until", condition, env=env).code, 0)
+        (plain / "here").write_text("")
+        self.assertEqual(self.nsit("remember", "R", "--why", "x", "--until", "exists:here", env=env).code, 0)
+        for rid in ("r1", "r2", "r3"):
+            self.assertNotMet(rid, project=plain)
+        self.assertMet("r4", "`here` exists", project=plain)
+
+    def test_a_hand_edited_condition_never_reaches_git_as_an_option(self):
+        rid = self.remember("commit:anything")
+        self.commit("anything at all")
+        data = self.ledger()
+        data["rules"][0]["until"]["baseline"] = "--output=" + str(self.tmp / "pwned")
+        self.ledger_path.write_text(json.dumps(data))
+        self.assertNotMet(rid)
+        self.assertFalse((self.tmp / "pwned").exists())

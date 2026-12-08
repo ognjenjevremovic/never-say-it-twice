@@ -19,6 +19,7 @@ _TAG_GLOB = re.compile(r"^[\w.*?\[\]/-]+$")
 _VERSION = re.compile(r"^(>=|<=|>|<|=)\s*(\d+(?:\.\d+){0,2})$")
 _DATE = re.compile(r"^\d{4}-\d\d-\d\d$")
 _NUMBERS = re.compile(r"^v?(\d+(?:\.\d+)*)")
+_HEX = re.compile(r"^[0-9a-f]{4,40}$")
 
 
 def _valid_date(value: str) -> bool:
@@ -232,7 +233,11 @@ def check(project: Project, rule: dict):
     if not isinstance(until, dict):
         return None
     test = _CHECKS.get(until.get("kind"))
-    if test is None or not isinstance(until.get("value"), str):
+    value, base = until.get("value"), until.get("baseline")
+    # The ledger can be edited by hand: what reaches git must still be a valid form and a hex commit.
+    if test is None or not isinstance(value, str) or not _FORMS[until["kind"]][0](value):
+        return None
+    if base is not None and not (isinstance(base, str) and _HEX.match(base)):
         return None
     if until["kind"] in _NEEDS_GIT and not _in_repo(project):
         return None
