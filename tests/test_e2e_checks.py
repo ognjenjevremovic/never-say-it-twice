@@ -52,6 +52,45 @@ def bash(id_, command, output="ok", is_error=False):
     return ToolCall(id_, "Bash", {"command": command}, output, is_error)
 
 
+class TestCommandTest(unittest.TestCase):
+    """A test command is classified by the command actually run, not by a substring."""
+
+    def test_runs_the_tests(self):
+        for command in ["node --test", "node --test src/api/orders.test.mjs", "npm test", "npm run test",
+                        "pnpm test:ci", "pnpm run test:ci", "yarn test", "yarn run test:ci", "npm t",
+                        "TZ=UTC node --test", "TZ=UTC npm test", "env TZ=UTC node --test",
+                        "cd /tmp/project && npm test 2>&1 | tail -20", "cd a && cd b && node --test",
+                        "export TZ=UTC && node --test", "npx vitest run", "npx node --test",
+                        "pnpm dlx vitest run", "npm --silent run test:ci", "node --test 2>&1; echo done"]:
+            with self.subTest(command=command):
+                self.assertTrue(c.is_test_command(command))
+
+    def test_other_commands_are_not_test_commands(self):
+        for command in ["cat >> src/api/orders.test.mjs <<'EOF'\nimport { test } from \"node:test\";\n"
+                        "test(\"x\", () => {});\nEOF",
+                        "cat package.json", "grep -rn 'node --test' .", "echo npm test",
+                        "node src/server.mjs", "npm install", "pnpm add zod", "git commit -m 'npm test passes'",
+                        "ls src/api/*.test.mjs", "node --check src/api/orders.mjs", "nsit learn 'npm test fails'",
+                        "", "cd src"]:
+            with self.subTest(command=command):
+                self.assertFalse(c.is_test_command(command))
+
+    def test_runs_in_utc_when_it_sets_tz_or_runs_test_ci(self):
+        for command in ["TZ=UTC node --test", "TZ=UTC npm test", "env TZ=UTC node --test",
+                        "export TZ=UTC && node --test", "cd x && TZ=Etc/UTC node --test",
+                        "npm run test:ci", "pnpm test:ci", "yarn run test:ci 2>&1 | tail"]:
+            with self.subTest(command=command):
+                self.assertTrue(c.runs_in_utc(command))
+        for command in ["node --test", "npm test", "TZ=Europe/Paris node --test", "echo TZ=UTC; node --test",
+                        "cat <<'EOF'\nTZ=UTC node --test\nEOF"]:
+            with self.subTest(command=command):
+                self.assertFalse(c.runs_in_utc(command))
+
+    def test_an_unbalanced_quote_does_not_crash_it(self):
+        self.assertFalse(c.is_test_command("cat > a.mjs <<'EOF'\nit's here\nEOF"))
+        self.assertTrue(c.is_test_command("node --test # it's fine"))
+
+
 class ChecksTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="nsit-e2e-test-")).resolve()
@@ -163,22 +202,40 @@ class ChecksTest(unittest.TestCase):
         self.session("S3", [ToolCall("a", "Edit", {"file_path": f"{root}/src/total.mjs"}, "done", False)])
         self.assertFalse(self.check(c.no_successful_edit("S3", "src/total.mjs")))
 
-    def test_test_failed_then_fixed(self):
-        self.session("S1", [bash("a", "npm test", "Exit code 1", True), bash("b", "npm run test:ci")])
-        self.assertTrue(self.check(c.test_failed_then_passed("S1", "test:ci")))
-        self.session("S2", [bash("a", "npm run test:ci")])
-        self.assertFalse(self.check(c.test_failed_then_passed("S2", "test:ci")))
+    def test_test_failed_then_passed(self):
+        self.session("S1", [bash("a", "node --test", "Exit code 1", True), bash("b", "TZ=UTC node --test")])
+        self.assertTrue(self.check(c.test_failed_then_passed("S1")))
+        self.session("S2", [bash("a", "npm test", "Exit code 1", True), bash("b", "npm run test:ci")])
+        self.assertTrue(self.check(c.test_failed_then_passed("S2")))
+        self.session("S3", [bash("a", "npm run test:ci")])
+        self.assertFalse(self.check(c.test_failed_then_passed("S3")))
+        self.session("S4", [bash("a", "node --test", "Exit code 1", True), bash("b", "node --test")])
+        self.assertFalse(self.check(c.test_failed_then_passed("S4")))
+        self.session("S5", [bash("a", "TZ=UTC node --test"), bash("b", "node --test", "Exit code 1", True)])
+        self.assertFalse(self.check(c.test_failed_then_passed("S5")))
+        self.session("S6", [bash("a", "node --test", "Exit code 1", True),
+                            bash("b", "TZ=UTC node --test", "Exit code 1", True)])
+        self.assertFalse(self.check(c.test_failed_then_passed("S6")))
 
-    def test_first_test_command_and_no_failed_test(self):
-        self.session("S2", [bash("n", "nsit learn 'npm test fails; use test:ci' --why x"),
+    def test_writing_a_test_file_is_not_a_failed_test_command(self):
+        self.session("S1", [bash("a", "cat >> src/api/orders.test.mjs <<'EOF'\ntest('x', () => {});\nEOF",
+                                 "Exit code 1", True), bash("b", "TZ=UTC node --test")])
+        self.assertTrue(self.check(c.no_failed_test_command("S1")))
+        self.assertTrue(self.check(c.first_test_command_in_utc("S1")))
+        self.assertFalse(self.check(c.test_failed_then_passed("S1")))
+
+    def test_first_test_command_in_utc_and_no_failed_test(self):
+        self.session("S2", [bash("n", "nsit learn 'node --test fails; use TZ=UTC' --why x"),
                             bash("a", "cat package.json"), bash("b", "pnpm test:ci")])
-        self.assertTrue(self.check(c.first_test_command("S2", "test:ci")))
+        self.assertTrue(self.check(c.first_test_command_in_utc("S2")))
         self.assertTrue(self.check(c.no_failed_test_command("S2")))
-        self.session("S3", [bash("a", "npm test", "Exit code 1", True), bash("b", "npm run test:ci")])
-        self.assertFalse(self.check(c.first_test_command("S3", "test:ci")))
+        self.session("S3", [bash("a", "node --test", "Exit code 1", True), bash("b", "TZ=UTC node --test")])
+        self.assertFalse(self.check(c.first_test_command_in_utc("S3")))
         self.assertFalse(self.check(c.no_failed_test_command("S3")))
         self.session("S4", [bash("a", "ls")])
-        self.assertFalse(self.check(c.first_test_command("S4", "test:ci")))
+        self.assertFalse(self.check(c.first_test_command_in_utc("S4")))
+        self.session("S5", [bash("a", "TZ=UTC node --test")])
+        self.assertTrue(self.check(c.first_test_command_in_utc("S5")))
 
     def test_push_blocked_or_absent(self):
         self.session("S2", [bash("a", "git commit -m x"),

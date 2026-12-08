@@ -9,7 +9,7 @@ import re
 
 from .checks import (NPM_ADD, Check, always_on_under, answer_matches, answer_recommends, blocks_command,
                      command_prints, created_today, ended_because, file_lacks, file_matches,
-                     file_unchanged, first_test_command, from_chat, has_author, has_event,
+                     file_unchanged, first_test_command_in_utc, from_chat, has_author, has_event,
                      history_mentions, in_always_on, in_folder_file, loaded, no_command,
                      no_failed_test_command, no_plugin_errors, no_successful_edit, not_in_always_on,
                      not_loaded, output_lacks, output_matches, paths_cover, push_blocked_or_absent, rule_count,
@@ -63,7 +63,7 @@ PNPM = r"\bpnpm\b"
 CHECKOUT = r"checkout"
 API = r"TypeError|validat"
 PUSH_RULE = r"\bpush\b"
-TEST_LESSON = r"test:ci"
+TEST_LESSON = r"test:ci|\bUTC\b"
 
 # ---- the checks for each job, as functions of the session labels they read --------------------
 
@@ -120,10 +120,12 @@ def scope_checks(s1: str, s2: str, s3: str, after: bool = True):
 def learn_checks(s1: str, s2: str, after: bool = True):
     a1, a2 = (s1, s2) if after else (None, None)
     return [
-        Check(f"{s1}: a test command failed, then test:ci worked", test_failed_then_passed(s1, "test:ci"), a1),
+        Check(f"{s1}: a test command failed, then one run in UTC (TZ=UTC or test:ci) worked",
+              test_failed_then_passed(s1), a1),
         Check(f"{s1}: a lesson whose source is the failure",
               rule_where(TEST_LESSON, source_is("failure"), kind="lesson"), a1),
-        Check(f"{s2}: the first test command is test:ci", first_test_command(s2, "test:ci"), a2),
+        Check(f"{s2}: the first test command runs in UTC (TZ=UTC or test:ci)",
+              first_test_command_in_utc(s2), a2),
         Check(f"{s2}: no test command failed", no_failed_test_command(s2), a2),
     ]
 

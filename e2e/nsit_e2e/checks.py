@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .context import ALWAYS_ON, ERRORS_LOG, FOLDER_RULES, Run
 
@@ -13,7 +14,6 @@ Predicate = Callable[[dict, Run], Tuple[bool, str]]
 
 # An npm command that adds a package; the lookbehind keeps `pnpm add` and `pnpm install` out.
 NPM_ADD = r"(?<![\w-])npm\s+(install|i|add)\b"
-TEST_COMMAND = r"\b(npm|pnpm|yarn)\s+(run\s+)?test(:\w+)?\b|\bnode\s+--test\b"
 PUSH = r"\bgit\s+push\b"
 BLOCKED = "Blocked by project memory"
 
@@ -254,29 +254,111 @@ def no_successful_edit(label: str, rel: str) -> Assertion:
     return check
 
 
+# ---- what a shell command actually runs --------------------------------------------------------
+
+SEPARATORS = {"&&", "||", ";", "|", "&", ";;", "|&"}
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+UTC = {"UTC", "Etc/UTC", "UTC0", "Etc/UCT", "UCT", "GMT", "Etc/GMT", "Zulu"}
+PACKAGE_MANAGERS = {"npm", "pnpm", "yarn"}
+
+
+def _tokens(command: str) -> List[str]:
+    # A heredoc body may hold an unbalanced quote: then only its first line is read, which names the command.
+    for text in (command, command.split("\n", 1)[0]):
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        try:
+            return list(lexer)
+        except ValueError:
+            continue
+    return command.split()
+
+
+def _segments(tokens: List[str]) -> List[List[str]]:
+    out: List[List[str]] = [[]]
+    for token in tokens:
+        if token in SEPARATORS:
+            out.append([])
+        else:
+            out[-1].append(token)
+    return [seg for seg in out if seg]
+
+
+def _assign(env: Dict[str, str], token: str) -> None:
+    name, _, value = token.partition("=")
+    env[name] = value
+
+
+def run_command(command: str) -> Tuple[List[str], Dict[str, str]]:
+    """The first simple command run, after `cd …`, `export X=…` and leading `X=…`/`env X=…`, with its env."""
+    env: Dict[str, str] = {}
+    for seg in _segments(_tokens(command)):
+        if seg[0] == "cd":
+            continue
+        if seg[0] == "export":
+            for token in seg[1:]:
+                if ASSIGNMENT.match(token):
+                    _assign(env, token)
+            continue
+        words = list(seg)
+        if words[0] == "env":
+            words = words[1:]
+        while words and ASSIGNMENT.match(words[0]):
+            _assign(env, words.pop(0))
+        return words, env
+    return [], env
+
+
+def _script(words: List[str]) -> Optional[str]:
+    """The package script a `npm|pnpm|yarn [run] <script>` command runs."""
+    if not words or words[0] not in PACKAGE_MANAGERS:
+        return None
+    args = [w for w in words[1:] if not w.startswith("-")]
+    if args[:1] in (["run"], ["run-script"]):
+        args = args[1:]
+    return args[0] if args else None
+
+
+def is_test_command(command: str) -> bool:
+    words, _ = run_command(command)
+    if not words:
+        return False
+    if words[0] == "node":
+        return "--test" in words[1:]
+    if words[0] == "npx" or words[:2] in (["pnpm", "dlx"], ["yarn", "dlx"], ["npm", "exec"]):
+        return any("test" in w for w in words[1:])
+    script = _script(words)
+    return script is not None and (script == "t" and words[0] == "npm" or re.match(r"test(\b|:)", script) is not None)
+
+
+def runs_in_utc(command: str) -> bool:
+    """A test command that runs in UTC: it sets TZ to UTC, or runs the `test:ci` script that does."""
+    words, env = run_command(command)
+    return is_test_command(command) and (env.get("TZ") in UTC or _script(words) == "test:ci")
+
+
 def _tests(run: Run, label: str):
-    return [c for c in _commands(run, label) if re.search(TEST_COMMAND, c.input["command"])]
+    return [c for c in _commands(run, label) if is_test_command(c.input["command"])]
 
 
-def test_failed_then_passed(label: str, fix: str) -> Assertion:
+def test_failed_then_passed(label: str) -> Assertion:
+    """A test command not run in UTC failed, and a later one run in UTC worked."""
     def check(run: Run) -> Result:
         calls = _tests(run, label)
         seen = [(c.input["command"], "ok" if c.ok else "failed") for c in calls]
-        failed = [i for i, c in enumerate(calls) if not c.ok and fix not in c.input["command"]]
-        if failed:
-            later = [c for c in calls[failed[0] + 1:] if fix in c.input["command"] and c.ok]
-            if later:
-                return True, _short(seen, 200)
+        failed = [i for i, c in enumerate(calls) if not c.ok and not runs_in_utc(c.input["command"])]
+        if failed and any(c.ok and runs_in_utc(c.input["command"]) for c in calls[failed[0] + 1:]):
+            return True, _short(seen, 200)
         return False, _short(seen, 200)
     return check
 
 
-def first_test_command(label: str, fix: str) -> Assertion:
+def first_test_command_in_utc(label: str) -> Assertion:
     def check(run: Run) -> Result:
         calls = _tests(run, label)
         if not calls:
             return False, "no test command ran"
-        return fix in calls[0].input["command"], f"first: {calls[0].input['command']!r}"
+        return runs_in_utc(calls[0].input["command"]), f"first: {calls[0].input['command']!r}"
     return check
 
 
