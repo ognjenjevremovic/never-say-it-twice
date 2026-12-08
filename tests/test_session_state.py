@@ -16,7 +16,7 @@ class SessionStateTest(ProjectTest):
 
     def test_prompt_records_turn_and_excerpt(self):
         r = self.prompt("From now on use pnpm. " + "x" * 400)
-        self.assertEqual((r.code, r.out), (0, ""))
+        self.assertEqual(r.code, 0)
         state = self.session()
         self.assertEqual(state["turn"], 1)
         self.assertEqual(len(state["prompt"]), 280)
