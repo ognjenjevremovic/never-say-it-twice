@@ -7,8 +7,9 @@ from .paths import LEDGER, Project
 QUOTE_LIMIT = 120
 
 
-def _sentence(text: str) -> str:
-    text = text.strip()
+def sentence(text) -> str:
+    """The text, trimmed, ending with a full stop unless it already ends a sentence."""
+    text = str(text or "").strip()
     return text if text.endswith((".", "!", "?", "…")) else text + "."
 
 
@@ -39,7 +40,7 @@ def rule_line(rule: dict) -> str:
         words = describe(rule)
         if words:
             details.append(words)
-    sentences = [_sentence(rule.get("text", "")), f"Why: {_sentence(rule.get('why', ''))}"]
+    sentences = [sentence(rule.get("text", "")), f"Why: {sentence(rule.get('why', ''))}"]
     sentences += [s for s in (describe(rule) for describe in registry.rule_sentence_functions()) if s]
     return f"- {' '.join(sentences)} ({', '.join(details)}) [{rule.get('id')}]"
 
