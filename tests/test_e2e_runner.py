@@ -90,6 +90,15 @@ class LogHookTest(TempDirTest):
         events = play.load_instructions(log, {"abc": "S3"})
         self.assertEqual(events, [{"session_id": "abc", "file_path": "/p/x.md", "session": "S3"}])
 
+    def test_log_lines_of_other_shapes_are_skipped(self):
+        log = self.tmp / "instructions.jsonl"
+        odd = ['"a string"', "[1, 2]", "null", json.dumps({"session_id": ["abc"], "file_path": "/p/y.md"}),
+               json.dumps({"session": "S1", "file_path": 7}), json.dumps({"session": "S1", "file_path": "/p/z.md"})]
+        log.write_text("\n".join(odd) + "\n")
+        events = play.load_instructions(log, {"abc": "S3"})
+        self.assertEqual(events, [{"session_id": ["abc"], "file_path": "/p/y.md", "session": None},
+                                  {"session": "S1", "file_path": "/p/z.md"}])
+
 
 class ClaudeCommandTest(unittest.TestCase):
     def test_runs_like_try_plugin_with_the_runner_settings(self):

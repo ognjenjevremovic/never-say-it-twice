@@ -87,8 +87,11 @@ def load_instructions(log: Path, labels_by_session: Dict[str, str]) -> List[dict
             event = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(event, dict) or not isinstance(event.get("file_path"), str):
+            continue
         if not event.get("session"):
-            event["session"] = labels_by_session.get(event.get("session_id"))
+            session_id = event.get("session_id")
+            event["session"] = labels_by_session.get(session_id) if isinstance(session_id, str) else None
         events.append(event)
     return events
 
