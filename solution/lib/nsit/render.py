@@ -39,10 +39,9 @@ def rule_line(rule: dict) -> str:
         words = describe(rule)
         if words:
             details.append(words)
-    return (
-        f"- {_sentence(rule.get('text', ''))} Why: {_sentence(rule.get('why', ''))} "
-        f"({', '.join(details)}) [{rule.get('id')}]"
-    )
+    sentences = [_sentence(rule.get("text", "")), f"Why: {_sentence(rule.get('why', ''))}"]
+    sentences += [s for s in (describe(rule) for describe in registry.rule_sentence_functions()) if s]
+    return f"- {' '.join(sentences)} ({', '.join(details)}) [{rule.get('id')}]"
 
 
 def is_everywhere(rule: dict) -> bool:
