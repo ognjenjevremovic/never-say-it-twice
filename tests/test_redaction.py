@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import re
+
+from tests.support import CHECK_SECRET_RE, ProjectTest
+
+# Built at runtime so this file never matches ./check's secret scan.
+SECRETS = {
+    "anthropic key": "sk-" + "ant-api03-" + "Zx9Kq2Lm8Np4Rs6Tv1Wy3" * 2,
+    "github token": "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "aws id": "AK" + "IA" + "IOSFODNN7EXAMPLE",
+    "private key": "-----BEGIN " + "RSA PRIVATE KEY-----",
+    "url credentials": "postgres:" + "//admin:" + "s3cretpw@db.internal:5432/app",
+    "bearer": "Bear" + "er " + "abcdefghij0123456789ABCDEFGHIJ0123456789",
+    "password": "pass" + "word=hunter2",
+    "jwt": "ey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+}
+# The part of each secret that must never appear in a written file.
+VALUES = {
+    "anthropic key": "Zx9Kq2Lm8Np4Rs6Tv1Wy3",
+    "github token": "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "aws id": "IOSFODNN7EXAMPLE",
+    "private key": "PRIVATE KEY",
+    "url credentials": "s3cretpw",
+    "bearer": "abcdefghij0123456789ABCDEFGHIJ0123456789",
+    "password": "hunter2",
+    "jwt": "dozjgNryP4J3jVmNHl0w5N",
+}
+
+
+class RedactionTest(ProjectTest):
+    def assert_clean(self, name: str):
+        for path in self.written_files():
+            text = path.read_text(encoding="utf-8")
+            self.assertIsNone(re.search(CHECK_SECRET_RE, text), f"{name} in {path}")
+            self.assertNotIn(VALUES[name], text, f"{name} in {path}")
+
+    def test_secrets_never_reach_a_written_file_and_the_cli_says_so(self):
+        for name, secret in SECRETS.items():
+            with self.subTest(name):
+                r = self.nsit("remember", f"Connect with {secret} on staging",
+                              "--why", f"ops said {secret}", "--quote", f"use {secret}",
+                              env={"NSIT_SESSION_ID": "s1"})
+                self.assertEqual(r.code, 0, r)
+                self.assertIn("[redacted]", r.out)
+                self.assertIn("looked like a secret", r.out)
+                self.assertNotIn(VALUES[name], r.out)
+                self.assert_clean(name)
+
+    def test_secret_straddling_the_300_character_cap(self):
+        fill = "x " * 144 + "y"  # each secret starts at character 290 and crosses 300
+        for name in ("github token", "aws id", "anthropic key"):
+            with self.subTest(name):
+                secret = SECRETS[name]
+                r = self.nsit("remember", f"{fill} {secret}", "--why", f"{fill} {secret}",
+                              "--quote", f"{fill} {secret}", "--by", "Grace")
+                self.assertEqual(r.code, 0, r)
+                self.assertIn("looked like a secret", r.out)
+                prefix = secret[:6]
+                for path in self.written_files():
+                    self.assertNotIn(prefix, path.read_text(encoding="utf-8"), f"{name} in {path}")
+                rule = self.ledger()["rules"][-1]
+                self.assertTrue(rule["text"].endswith("[redacted]"), rule["text"][-30:])
+
+    def test_key_value_forms_naming_a_secret(self):
+        for text in ("api_key: Abc123xyz", "client_secret=topsecretvalue", "DB_PASSWORD=letmein1",
+                     "token: tok-998877", "auth = opensesame", "Authorization: Basic dXNlcjpwYXNz"):
+            with self.subTest(text):
+                r = self.nsit("remember", f"Staging uses {text}", "--why", "x")
+                rule = self.ledger()["rules"][-1]
+                value = re.split(r"[:=]\s*", text, maxsplit=1)[1]
+                self.assertNotIn(value, rule["text"])
+                self.assertIn("[redacted]", rule["text"])
+                self.assertIn("looked like a secret", r.out)
+
+    def test_quoted_keys_and_passwords_containing_at(self):
+        cases = {
+            '{"pass' + 'word": "hunter2x"}': "hunter2x",
+            "secret_token: 'zz-top-99'": "zz-top-99",
+            "redis:" + "//default:p@ss@w0rd@cache:6379": "w0rd",
+            "redis:" + "//:emptyuserpw@cache:6379": "emptyuserpw",
+            "amqp:" + "//bunny:pa/ss@w0rd2@mq/vhost": "w0rd2",
+        }
+        for text, value in cases.items():
+            with self.subTest(text):
+                self.nsit("remember", f"Use {text}", "--why", "x")
+                stored = self.ledger()["rules"][-1]["text"]
+                self.assertNotIn(value, stored)
+                self.assertIsNone(re.search(CHECK_SECRET_RE, stored))
+
+    def test_quoted_values_of_any_shape(self):
+        cases = {
+            'pass' + 'word: "it\'s mine ok"': ["it's", "mine ok"],
+            "secret = \" spaced value\"": ["spaced value"],
+            'api_key="' + "long passphrase " * 16 + '"': ["passphrase"],
+            "token=abc\"def123": ["abc", "def123"],
+            "pwd: 'no closing quote here": ["closing quote"],
+        }
+        for text, leaks in cases.items():
+            with self.subTest(text):
+                self.nsit("remember", f"Use {text}", "--why", "x")
+                stored = self.ledger()["rules"][-1]["text"]
+                for leak in leaks:
+                    self.assertNotIn(leak, stored)
+                self.assertIn("[redacted]", stored)
+
+    def test_long_high_entropy_strings(self):
+        blob = "q8Xr2Lw9Zt4Mv7Ns1Pk6Hj3Fd5Gb0YcE"  # 32 chars, letters and digits
+        hexed = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        self.nsit("remember", f"Seed {blob} and {hexed}", "--why", "x")
+        text = self.ledger()["rules"][0]["text"]
+        self.assertNotIn(blob, text)
+        self.assertNotIn(hexed, text)
+
+    def test_ordinary_paths_are_left_alone(self):
+        paths = [
+            "apps/web/src/features/checkout2/PaymentFormV2Container.tsx",
+            "backend/app/services/payment_gateway_client_v2/retry_policy_2024.py",
+            "packages/design-system/src/components/DataTable2/data-table-pagination3.tsx",
+            "src/main/java/com/example/billing/InvoiceRepository2Impl.java",
+            "infra/terraform/modules/eks-cluster-v1-28/node_group_autoscaling.tf",
+        ]
+        for path in paths:
+            with self.subTest(path):
+                r = self.nsit("remember", f"Keep it in {path}", "--why", "x")
+                self.assertEqual(self.ledger()["rules"][-1]["text"], f"Keep it in {path}")
+                self.assertNotIn("looked like a secret", r.out)
+
+    def test_random_segment_inside_a_path_is_redacted(self):
+        token = "q8Xr2Lw9Zt4Mv7Ns1Pk6Hj3Fd5Gb0YcE"
+        self.nsit("remember", f"Uploads go to cdn/{token}/assets", "--why", "x")
+        self.assertEqual(self.ledger()["rules"][0]["text"], "Uploads go to cdn/[redacted]/assets")
+
+    def test_uppercase_base32_tokens_are_redacted(self):
+        for token in ("JBSWYDPEHPKXPKZXW6YLBMVZGKTFQRSA", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"):
+            with self.subTest(token):
+                self.nsit("remember", f"The seed is {token} for now", "--why", "x")
+                self.assertNotIn(token, self.ledger()["rules"][-1]["text"])
+
+    def test_session_ids_are_kept(self):
+        sid = "51fd966a-2950-4142-8636-2097daa7ea57"
+        self.hook("user-prompt-submit", {"session_id": sid, "prompt": "we call customers members"})
+        r = self.nsit("remember", f"Call customers members (session {sid})", "--why", "naming",
+                      env={"NSIT_SESSION_ID": sid})
+        self.assertNotIn("looked like a secret", r.out)
+        rule = self.ledger()["rules"][0]
+        self.assertEqual(rule["source"]["session"], sid)
+        self.assertIn(sid, rule["text"])
+        state = next((self.state_dir / "sessions").glob("*.json")).read_text()
+        self.assertIn(sid, state)
+
+    def test_a_40_character_hex_sha_stays_redacted(self):
+        sha = "3f786850e387550fdab836ed7e6dc881de23001b"
+        self.nsit("remember", f"Pin the base image to {sha}", "--why", "x")
+        self.assertNotIn(sha, self.ledger()["rules"][0]["text"])
+
+    def test_ordinary_text_is_left_alone(self):
+        text = ("Run pnpm test:unit in packages/web-app-frontend/src/components before pushing; "
+                "the author: Grace said max_retries=3 on port 5432 with NODE_ENV=production")
+        r = self.nsit("remember", text, "--why", "CI runs the same command")
+        self.assertEqual(self.ledger()["rules"][0]["text"], text)
+        self.assertNotIn("looked like a secret", r.out)

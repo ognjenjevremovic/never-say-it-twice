@@ -1,0 +1,117 @@
+"""Redaction: every string the plugin persists passes through `redact`."""
+from __future__ import annotations
+
+import re
+
+MARK = "[redacted]"
+
+# Matched from the keyword on, with a bounded suffix, so the scan stays linear and a long prefix
+# (`SOME_SERVICE_..._PASSWORD`) is simply left in place.
+_SECRET_KEY = (
+    r"(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|"
+    r"client[_-]?secret)[\w.-]{0,80}?|(?<![\w.-])auth(?:orization)?"
+)
+
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z ]{0,40}PRIVATE KEY-----")
+
+
+def _redact_private_keys(text: str) -> str:
+    """A private key block goes whole, up to its END line, or to the end of the text without one."""
+    out, pos = [], 0
+    while True:
+        begin = _PEM_BEGIN.search(text, pos)
+        if not begin:
+            out.append(text[pos:])
+            return "".join(out)
+        out.append(text[pos:begin.start()] + MARK)
+        end = _PEM_END.search(text, begin.end())
+        if not end:
+            return "".join(out)
+        pos = end.end()
+
+
+# Ordered: whole blocks and structured forms first, then key=value, then anything that looks random.
+_PATTERNS = [
+    (re.compile(r"(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,30}://)[^/\s:@]{0,200}:\S{0,200}@(?=[^\s@]{0,200}(?:[/\s]|$))"),
+     r"\1" + MARK + "@"),
+    (re.compile(r"\b([Bb]earer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 " + MARK),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"), MARK),
+    (re.compile(
+        r"sk-(?:ant-)?[A-Za-z0-9_-]{20,}|(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}"
+        r"|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}"
+    ), MARK),
+]
+
+# `key: value` / `key=value` where the key names a secret. A value never starts at a quote or
+# whitespace: a quoted value starts after its opening quote and runs to the matching quote or line end.
+_KEY_VALUE = re.compile(
+    r"(?i)(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)(?!\[redacted\])"
+    r"(?:(\")[^\S\n]*[^\s\"][^\"\n]*"
+    r"|(')[^\S\n]*[^\s'][^'\n]*"
+    r"|(?:(?:basic|bearer|token)[^\S\n]+)?[^\s\"',;][^\s,;]*)"
+)
+
+
+def _redact_value(m) -> str:
+    key, separator, opening_quote = m.group(1), m.group(2), m.group(3) or m.group(4) or ""
+    return f"{key}{separator}{opening_quote}{MARK}"
+
+
+_CANDIDATE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{32,}(?![A-Za-z0-9+/=_-])")
+# Session and request ids: identifiers the record needs, not credentials.
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_UNIT = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+")
+
+
+def _word_like(part: str) -> bool:
+    """A lower, UPPER or CamelCase word with at most two short numbers: `PaymentFormV2Container`, `v1`."""
+    if part.isalpha() and (part.islower() or part.isupper()):
+        return True
+    if part.isdigit():
+        return len(part) <= 8
+    units = _UNIT.findall(part)
+    if "".join(units) != part:
+        return False
+    numbers = [u for u in units if u.isdigit()]
+    if len(numbers) > 2 or any(len(n) > 4 for n in numbers):
+        return False
+    words = [u for u in units if not u.isdigit()]
+    if any(w.isupper() and len(w) > 5 for w in words):
+        return False  # a long capital run with digits reads as base32, not an acronym
+    return len(words) == 1 or all(len(w) >= 3 or w.isupper() for w in words)
+
+
+def _word_like_segment(segment: str) -> bool:
+    """Kebab-case, snake_case and CamelCase names are words; so are a UUID and an empty segment."""
+    if _UUID.fullmatch(segment):
+        return True
+    return all(_word_like(part) for part in re.split(r"[-_]", segment) if part)
+
+
+def _random_segment(segment: str) -> bool:
+    return (len(segment) >= 16 and bool(re.search(r"[A-Za-z]", segment))
+            and bool(re.search(r"[0-9]", segment)) and not _word_like_segment(segment))
+
+
+def _redact_random(match) -> str:
+    """A path keeps its word-like segments and loses only random ones; a token goes whole."""
+    token = match.group(0)
+    segments = token.split("/")
+    odd = [s for s in segments if not _word_like_segment(s)]
+    if not odd:
+        return token
+    if "+" in token or "=" in token or len(odd) * 2 >= len(segments):
+        return MARK if re.search(r"[0-9]", token) else token  # the rule covers letters mixed with digits
+    return "/".join(MARK if _random_segment(s) else s for s in segments)
+
+
+def redact(text: str) -> str:
+    """Replace anything that looks like a secret with `[redacted]`."""
+    if not text:
+        return text
+    text = _redact_private_keys(text)
+    for pattern, replacement in _PATTERNS:
+        text = pattern.sub(replacement, text)
+    text = _KEY_VALUE.sub(_redact_value, text)
+    return _CANDIDATE.sub(_redact_random, text)

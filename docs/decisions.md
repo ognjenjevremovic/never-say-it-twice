@@ -11,6 +11,8 @@ What was decided, what was weighed against it, and why. The full question-by-que
 
 ## D2. Recording never waits for a permission prompt
 - **Chosen:** the plugin's `PreToolUse` hook approves its own `nsit` command and adds the session id and project root to it. The approval is narrow: no pipes, chaining, redirection, `$` or back-ticks outside single quotes. Anything else goes through the normal permission flow.
+- **The approved command runs the plugin's own binary by absolute path**, not whatever `nsit` comes first on `PATH`, so the approval can never run another program of that name.
+- **A call that asks to disable the sandbox (`dangerouslyDisableSandbox`) is not approved**; it goes through the normal permission flow.
 - **Rejected:**
   - An MCP server: a long-running process, and it still needs approval.
   - Claude editing the memory file itself: it needs approval, and the format drifts.
