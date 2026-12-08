@@ -242,6 +242,21 @@ class BlockPathsTest(EnforceTest):
             self.assertEqual(r.code, 2, (value, r))
             self.assertFalse(self.ledger_path.exists(), value)
 
+    def test_a_symlinked_folder_is_matched_by_its_name_and_by_its_target(self):
+        (self.root / "shared/checkout").mkdir(parents=True)
+        (self.root / "src").mkdir()
+        (self.root / "src/checkout").symlink_to("../shared/checkout")
+        self.assertEqual(self.pre_edit(str(self.root / "src/checkout/a.ts"))["permissionDecision"], "deny")
+        self.remember("Leave shared alone", "--why", "x", "--block-paths", "shared/**")
+        (self.root / "app").symlink_to("shared")
+        self.assertIn("rule r2", self.pre_edit("app/checkout/b.ts")["permissionDecisionReason"])
+
+    def test_a_symlink_that_resolves_outside_the_project_is_ignored(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (self.root / "legacy").symlink_to(outside)
+        self.assertEqual(self.pre_edit("legacy/old.js"), {})
+
     def test_brace_globs_are_accepted_and_split_only_at_top_level_commas(self):
         r = self.remember("Leave api and web", "--why", "x", "--block-paths", "src/{api,web}/**, *.{ts,tsx}")
         self.assertIn("r2", r.out)

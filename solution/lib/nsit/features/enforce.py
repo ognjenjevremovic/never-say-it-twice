@@ -196,14 +196,24 @@ def check_bash(ctx):
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
 
-def project_path(ctx, value) -> str | None:
-    """The tool's file as a path relative to the project root, or None when it lies outside."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    root = os.path.realpath(str(ctx.project.root))
-    path = os.path.realpath(os.path.join(root, os.path.expanduser(value)))
+def _inside(path: str, root: str) -> str | None:
     rel = os.path.relpath(path, root)
-    return None if rel == os.curdir or rel.startswith(os.pardir + os.sep) or rel == os.pardir else rel
+    return None if rel in (os.curdir, os.pardir) or rel.startswith(os.pardir + os.sep) else rel
+
+
+def project_paths(ctx, value) -> list:
+    """The tool's file relative to the project root, by the name used and with symlinks resolved.
+
+    Empty when the file resolves outside the project."""
+    if not isinstance(value, str) or not value.strip():
+        return []
+    roots = [os.path.realpath(str(ctx.project.root)), os.path.abspath(str(ctx.project.root))]
+    named = os.path.normpath(os.path.join(roots[0], os.path.expanduser(value)))
+    resolved = _inside(os.path.realpath(named), roots[0])
+    if resolved is None:
+        return []
+    lexical = next((rel for rel in (_inside(named, root) for root in roots) if rel), None)
+    return [p for p in dict.fromkeys((lexical, resolved)) if p]
 
 
 def _path_blocked(ctx, rule: dict, paths: list) -> bool:
@@ -222,7 +232,7 @@ def check_paths(ctx):
     tool_input = ctx.event.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
-    paths = [p for p in (project_path(ctx, tool_input.get(k)) for k in ("file_path", "notebook_path")) if p]
+    paths = [p for k in ("file_path", "notebook_path") for p in project_paths(ctx, tool_input.get(k))]
     if not paths:
         return None
     denied = [r for r in ledger.active(ledger.load(ctx.project))
