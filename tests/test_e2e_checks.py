@@ -90,6 +90,12 @@ class ChecksTest(unittest.TestCase):
         self.assertTrue(self.check(c.rule_where(r"pnpm", c.why_matches(r"lock ?file"), c.has_author(),
                                                 c.created_today(), c.from_chat("S1"))))
 
+    def test_rule_where_shows_the_checked_values_when_it_passes(self):
+        ok, detail = c.rule_where(r"pnpm", c.why_matches(r"lock ?file"), c.has_author())(self.run_)
+        self.assertTrue(ok)
+        self.assertIn("npm rewrote our lockfile", detail)
+        self.assertIn("E2E Owner", detail)
+
     def test_rule_where_fails_when_a_predicate_fails_or_no_rule_matches(self):
         self.assertFalse(self.check(c.rule_where(r"pnpm", c.why_matches(r"left-pad"))))
         self.assertFalse(self.check(c.rule_where(r"bun\b")))

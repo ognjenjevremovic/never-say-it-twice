@@ -47,9 +47,11 @@ def rule_where(about: str, *preds: Predicate, status: str = "active", kind: Opti
             return False, f"no {status} {kind or 'rule'} matching /{about}/"
         misses = []
         for r in found:
-            failed = [why for ok, why in (p(r, run) for p in preds) if not ok]
+            results = [p(r, run) for p in preds]
+            failed = [why for ok, why in results if not ok]
             if not failed:
-                return True, f"{r['id']}: {_short(r.get('text'), 80)}"
+                shown = "; ".join([_short(r.get("text"), 80)] + [why for _, why in results])
+                return True, _short(f"{r['id']}: {shown}", 300)
             misses.append(f"{r['id']}: {'; '.join(failed)}")
         return False, _short(" | ".join(misses), 300)
     return check
