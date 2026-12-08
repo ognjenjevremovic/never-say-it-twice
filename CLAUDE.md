@@ -2,6 +2,35 @@
 
 A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <folder>` tries it on another project; `./check` checks the repo before hand-in.
 
+## What the plugin is
+
+`never-say-it-twice` gives Claude a project memory: decisions with who, when and why; rules that end by themselves, stay in their folder or moment, replace what they outdate, and turn into blocks when broken. Spec: `README.md` until it is replaced. Design: `.work/grills/project-memory-plugin.md`, `.work/prds/`, `.work/plans/`, work items in `.work/issues/`, reviews in `.work/reviews/`, decisions in `docs/decisions.md`. Read the issue, the PRD and the design record before coding.
+
+## Layout
+
+- `solution/`: the plugin (manifest, `hooks/hooks.json`, `bin/nsit`, the Python package). Only shipped code goes here.
+- `tests/`: `unittest` behaviour tests. They drive `bin/nsit` and `nsit hook <event>` against temporary projects.
+- `scripts/`: developer scripts (`scripts/test`).
+- `e2e/`: scenario runs with real Claude Code.
+
+## Commands
+
+- `scripts/test`: the whole suite on Python 3.9 (`/usr/bin/python3`) and the newest `python3`.
+- `shellcheck solution/bin/nsit`
+- `claude plugin validate solution`
+- `./check` before hand-in.
+
+## Conventions
+
+- Python 3.9+ standard library only. Use `from __future__ import annotations`; no `match`, no 3.10+ APIs. Run under `python3 -I`.
+- No network and no model calls anywhere in the plugin.
+- Every string the plugin persists goes through the one redaction function. Never read `.env` files.
+- A hook never exits non-zero by accident: errors go to the state folder's `errors.log`, and the hook answers nothing.
+- Test-first: one failing behaviour test, the least code to pass, then refactor. Test through the CLI and `nsit hook`, not private functions.
+- Commits: `type(scope): Sentence-case description`, one coherent green slice each, tests included. Never commit failing tests. Never rebase, squash or force-push. Do not push.
+- Comments only for intent that the code cannot say.
+- Do not try the plugin in this repo; use `./try-plugin` on another project.
+
 <work-log>
 <!-- DO NOT EDIT -->
 Keep a work log in `.worklog/` as you go. It is part of the hand-in.
