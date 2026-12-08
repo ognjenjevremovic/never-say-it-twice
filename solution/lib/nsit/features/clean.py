@@ -28,15 +28,16 @@ _LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 
 
 def statements(f) -> list:
-    """`(line number, line, [sentences])` of each instruction line of a file: not blank, not a heading,
-    comment, front matter or fenced code. A list item's marker is left out of its sentences."""
+    """`(line number, line, [sentences])` of each instruction line of a file: a list item or a plain sentence
+    line, not blank, a heading, a comment, a table row, front matter or fenced code. A list item's marker is
+    left out of its sentences. Only these lines are listed as related, and only these can be replaced."""
     out, front = [], bool(f.lines) and f.lines[0].strip() == "---"
     for number, line, fenced in f._walk():
         if front:
             front = not (number > 1 and line.strip() == "---")
             continue
         text = line.strip()
-        if fenced or not text or text.startswith(("#", "<!--")):
+        if fenced or not text or text.startswith(("#", "<!--", "|")):
             continue
         body = _LIST_MARKER.sub("", text)
         out.append((number, line, [s for s in _SENTENCE_END.split(body) if s.strip()]))
@@ -147,8 +148,11 @@ def _line_targets(project, args, text: str) -> list:
             raise _line_error(args, spec, f"{f.rel} has {len(lines)} lines")
         target = LineTarget(f.rel, Path(real), int(number), lines)
         listed = {n: sentences for n, _line, sentences in statements(f)}
+        if target.number not in listed:
+            raise _line_error(args, spec, f"line {target.number} is not an instruction line (a list item or a "
+                                          "sentence); front matter, headings, tables, code and blank lines stay")
         if (len(f.lines) != len(lines) or f.lines[target.number - 1] != target.text
-                or not any(similarity.related(s, text) for s in listed.get(target.number, []))):
+                or not any(similarity.related(s, text) for s in listed[target.number])):
             raise _line_error(args, spec, f"{f.rel}:{target.number} is not related to the new rule "
                                           f"({shown(target.text)!r}); name a line the refusal listed")
         if (real, int(number)) not in seen:

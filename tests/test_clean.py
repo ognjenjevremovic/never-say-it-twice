@@ -205,6 +205,20 @@ class ReplacesLineTest(CleanTest):
                 self.assertEqual(self.nsit("retire", "r1", "--why", "next case").code, 0)
                 self.ledger_path.unlink()
 
+    def test_only_list_items_and_sentence_lines_can_be_replaced(self):
+        rules = self.write(".claude/rules/api.md", "---\npaths: api/** jest\n---\n# Jest tests\n\n"
+                                                   "| runner | jest |\n```\njest --watch\n```\nUse jest for api tests.\n")
+        before = rules.read_bytes()
+        for number in (1, 2, 4, 5, 6, 7, 8):
+            with self.subTest(number):
+                r = self.remember("Run api tests with vitest, not jest", "--replaces-line",
+                                  f".claude/rules/api.md:{number}")
+                self.assertEqual(r.code, 2, r)
+                self.assertIn(f"line {number} is not an instruction line", r.err)
+                self.assertEqual(rules.read_bytes(), before)
+        r = self.remember("Run api tests with vitest, not jest", "--replaces-line", ".claude/rules/api.md:10")
+        self.assertEqual(r.code, 0, r)
+
     def test_a_line_unrelated_to_the_rule_is_refused_and_nothing_changes(self):
         path = self.write("CLAUDE.md", CLAUDE_MD)
         r = self.remember("Use pnpm, not yarn", "--replaces-line", "CLAUDE.md:4")
