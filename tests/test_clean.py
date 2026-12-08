@@ -65,6 +65,15 @@ class DuplicateTest(CleanTest):
                 self.assertEqual(self.nsit("retire", "r1", "--why", "next case").code, 0)
                 self.ledger_path.unlink()
 
+    def test_a_duplicate_says_when_a_secret_was_redacted(self):
+        self.keep_first()
+        secret = "pass" + "word=hunter2"
+        r = self.remember(self.RULE, "--quote", f"{secret} is the staging one")
+        self.assertEqual(r.code, 0, r)
+        self.assertIn("confirmed again", r.out)
+        self.assertIn("looked like a secret", r.out)
+        self.assertNotIn("hunter2", r.out + self.ledger_path.read_text())
+
     def test_a_duplicate_that_repeats_its_options_is_only_confirmed(self):
         self.keep_first("--until", "merged:redesign")
         r = self.remember(self.RULE, "--until", "merged:redesign")

@@ -79,13 +79,11 @@ def keep(project, kind: str, args, source: dict) -> int:
             if not any(r is rule for r in data["rules"]):
                 break
         added = any(r is rule for r in data["rules"])
-    if not added:
-        print("\n".join(notes))
-        return 0
-    target = render.file_for(project, rule)
-    where = project.rel(target) if target else project.rel(project.ledger)
-    print(f"Kept {rule['id']} in {where}:")
-    print(render.rule_line(rule))
+    if added:
+        target = render.file_for(project, rule)
+        where = project.rel(target) if target else project.rel(project.ledger)
+        print(f"Kept {rule['id']} in {where}:")
+        print(render.rule_line(rule))
     for note in notes:
         print(note)
     if redacted:
