@@ -215,10 +215,26 @@ def project_paths(ctx, value) -> list:
     return [p for p in dict.fromkeys((lexical, resolved)) if p]
 
 
-def _path_blocked(ctx, rule: dict, paths: list) -> bool:
+def case_insensitive(root: str) -> bool:
+    """Whether the project's filesystem ignores case: the root, recased, is the same folder.
+
+    NSIT_CASE_INSENSITIVE=1 or 0 overrides the check."""
+    forced = os.environ.get("NSIT_CASE_INSENSITIVE")
+    if forced in ("0", "1"):
+        return forced == "1"
+    for recased in (root.upper(), root.lower()):
+        if recased != root:
+            try:
+                return os.path.samefile(root, recased)
+            except OSError:
+                return False
+    return False
+
+
+def _path_blocked(ctx, rule: dict, paths: list, fold) -> bool:
     for glob in _patterns(rule, "block_paths"):
         try:
-            if any(globs.matches(p, [glob]) for p in paths):
+            if any(globs.matches(p, [fold(glob)]) for p in paths):
                 return True
         except (ValueError, re.error) as exc:  # a hand-edited ledger: skip this glob, keep the rest
             log_error(ctx.project, f"rule {rule.get('id')} glob {glob!r}", exc)
@@ -234,8 +250,10 @@ def check_paths(ctx):
     paths = [p for k in ("file_path", "notebook_path") for p in project_paths(ctx, tool_input.get(k))]
     if not paths:
         return None
+    fold = str.casefold if case_insensitive(os.path.realpath(str(ctx.project.root))) else str
+    paths = [fold(p) for p in paths]
     denied = [r for r in ledger.active(ledger.load(ctx.project))
-              if _path_blocked(ctx, r, paths) and not ended_before_block(ctx, r)]
+              if _path_blocked(ctx, r, paths, fold) and not ended_before_block(ctx, r)]
     if not denied:
         return None
     return {"permission": "deny", "reason": "\n\n".join(block_reason(r) for r in denied)}

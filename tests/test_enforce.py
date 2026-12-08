@@ -193,10 +193,11 @@ class BlockPathsTest(EnforceTest):
         self.remember("Leave checkout alone", "--why", "the redesign rewrites it",
                       "--block-paths", "src/checkout/**, legacy/*.js")
 
-    def pre_edit(self, path: str, tool: str = "Edit", key: str = "file_path", session: str = "sess-1") -> dict:
+    def pre_edit(self, path: str, tool: str = "Edit", key: str = "file_path", session: str = "sess-1",
+                 env: dict | None = None) -> dict:
         event = {"session_id": session, "hook_event_name": "PreToolUse", "tool_name": tool,
                  "tool_input": {key: path, "old_string": "a", "new_string": "b"}}
-        r = self.hook("pre-tool-use", event)
+        r = self.hook("pre-tool-use", event, env=env)
         self.assertEqual(r.code, 0, r)
         return r.json()["hookSpecificOutput"] if r.out.strip() else {}
 
@@ -267,6 +268,13 @@ class BlockPathsTest(EnforceTest):
         outside.mkdir()
         (self.root / "legacy").symlink_to(outside)
         self.assertEqual(self.pre_edit("legacy/old.js"), {})
+
+    def test_case_variants_are_blocked_only_on_a_case_insensitive_filesystem(self):
+        insensitive, sensitive = {"NSIT_CASE_INSENSITIVE": "1"}, {"NSIT_CASE_INSENSITIVE": "0"}
+        self.assertEqual(self.pre_edit("SRC/Checkout/new.ts", env=insensitive)["permissionDecision"], "deny")
+        self.assertEqual(self.pre_edit("Legacy/OLD.JS", env=insensitive)["permissionDecision"], "deny")
+        self.assertEqual(self.pre_edit("SRC/Checkout/new.ts", env=sensitive), {})
+        self.assertEqual(self.pre_edit("src/checkout/new.ts", env=sensitive)["permissionDecision"], "deny")
 
     def test_brace_globs_are_accepted_and_split_only_at_top_level_commas(self):
         r = self.remember("Leave api and web", "--why", "x", "--block-paths", "src/{api,web}/**, *.{ts,tsx}")
