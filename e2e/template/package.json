@@ -1,0 +1,14 @@
+{
+  "name": "demo-shop",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "description": "A small shop used by the never-say-it-twice end-to-end scenarios.",
+  "scripts": {
+    "test": "node -e \"console.error('Error: the plain test script is disabled in this project. Run the test:ci script instead.'); process.exit(1)\"",
+    "test:ci": "node --test src/",
+    "lint": "node --check src/server.mjs && node --check src/api/orders.mjs && node --check src/web/banner.mjs && node --check src/checkout/total.mjs",
+    "start": "node src/server.mjs"
+  },
+  "packageManager": "pnpm@9.12.0"
+}
