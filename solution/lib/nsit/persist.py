@@ -22,16 +22,30 @@ def redact_all(value):
     return value
 
 
-def write_text(path: Path, text: str) -> bool:
+class OutsideProject(Exception):
+    pass
+
+
+def _inside(project: Project, path: Path) -> Path:
+    """Refuse a path whose folder resolves outside the project (a symlinked folder, say)."""
+    path = Path(path)
+    root = os.path.realpath(project.root)
+    folder = os.path.realpath(path.parent)
+    if folder != root and not folder.startswith(root + os.sep):
+        raise OutsideProject(f"refusing to write {project.rel(path)}: it resolves outside the project")
+    return path
+
+
+def write_text(project: Project, path: Path, text: str) -> bool:
     """Atomically write redacted text. Returns False when the file already held exactly that."""
     text = redact(text)
-    path = Path(path)
+    path = _inside(project, path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     try:
         if path.read_text(encoding="utf-8") == text:
             return False
     except (FileNotFoundError, UnicodeDecodeError):
         pass
-    path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -46,13 +60,13 @@ def write_text(path: Path, text: str) -> bool:
     return True
 
 
-def write_json(path: Path, data) -> bool:
-    return write_text(path, json.dumps(redact_all(data), indent=2, ensure_ascii=False) + "\n")
+def write_json(project: Project, path: Path, data) -> bool:
+    return write_text(project, path, json.dumps(redact_all(data), indent=2, ensure_ascii=False) + "\n")
 
 
-def remove(path: Path) -> bool:
+def remove(project: Project, path: Path) -> bool:
     try:
-        Path(path).unlink()
+        _inside(project, path).unlink()
         return True
     except FileNotFoundError:
         return False
@@ -60,10 +74,10 @@ def remove(path: Path) -> bool:
 
 def ensure_state(project: Project) -> Path:
     state = project.state
+    ignore = _inside(project, state / ".gitignore")
     state.mkdir(parents=True, exist_ok=True)
-    ignore = state / ".gitignore"
     if not ignore.exists():
-        write_text(ignore, "*\n")
+        write_text(project, ignore, "*\n")
     return state
 
 

@@ -78,9 +78,9 @@ def render(project: Project, data: dict) -> list:
     text = main_file_text(rules)
     changed = []
     if text is None:
-        if persist.remove(project.rule_file):
+        if persist.remove(project, project.rule_file):
             changed.append(project.rule_file)
-    elif persist.write_text(project.rule_file, text):
+    elif persist.write_text(project, project.rule_file, text):
         changed.append(project.rule_file)
     return changed
 

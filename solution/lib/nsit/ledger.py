@@ -45,7 +45,7 @@ def transaction(project: Project):
             before = json.dumps(data, sort_keys=True)
             yield data
             if json.dumps(data, sort_keys=True) != before:
-                persist.write_json(project.ledger, data)
+                persist.write_json(project, project.ledger, data)
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 

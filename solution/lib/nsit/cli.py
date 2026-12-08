@@ -38,6 +38,9 @@ def run(argv: list) -> int:
         print(str(exc), file=sys.stderr)
         print("See `nsit help`.", file=sys.stderr)
         return 2
+    except Exception as exc:
+        print(f"nsit: {exc}", file=sys.stderr)
+        return 1
 
 
 def required_text(value: str, what: str) -> str:
