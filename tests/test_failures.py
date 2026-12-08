@@ -105,6 +105,11 @@ class RecordFailureTest(FailureTest):
         self.assertEqual(self.session().get("pending_failures", []), [])
         self.assertEqual(self.failures(), [])
 
+    def test_a_chained_command_that_starts_with_nsit_is_still_kept(self):
+        self.command_fails("nsit list && npm test")
+        self.assertEqual([p["command"] for p in self.session()["pending_failures"]],
+                         ["nsit list && npm test"])
+
     def test_no_secret_from_the_command_or_error_is_kept(self):
         command = f"curl -H 'Authorization: token {TOKEN}' https://api.example.com --password={PASSWORD_VALUE}"
         url = "postgres://admin" + ":" + PASSWORD_VALUE + "@db:5432"

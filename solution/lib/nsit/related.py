@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 import shlex
 
+from . import guard
+
 TRIVIAL = frozenset(
     "ls cd cat echo pwd head tail grep rg find which mkdir touch cp mv rm sed awk wc sort less more "
     "file stat true false".split()
@@ -64,14 +66,9 @@ def _program(words: list) -> list:
 
 
 def is_plugin_call(command) -> bool:
-    """`nsit …`, also in the approved form `NSIT_SESSION_ID=… NSIT_PROJECT_DIR=… '/…/bin/nsit' …`."""
-    if not isinstance(command, str):
-        return False
-    try:
-        words = _program(shlex.split(command))
-    except ValueError:
-        return False
-    return bool(words) and words[0].rstrip("/").rsplit("/", 1)[-1] == "nsit"
+    """The plugin's own command on its own: `nsit …` as the guard approves it, or the approved form
+    `NSIT_SESSION_ID=… NSIT_PROJECT_DIR=… '/…/bin/nsit' …`. A chained command is never one."""
+    return guard.is_own_command(command) or guard.rewritten_subcommand(command) is not None
 
 
 def normalise(command: str) -> str:

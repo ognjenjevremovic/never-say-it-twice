@@ -50,13 +50,16 @@ class RelatednessTest(unittest.TestCase):
             with self.subTest(failed=failed, worked=worked):
                 self.assertIs(related(failed, worked), expected)
 
-    def test_plugin_calls_are_recognised_bare_and_rewritten(self):
+    def test_only_the_plugins_own_approved_commands_are_plugin_calls(self):
         rewritten = (f"NSIT_SESSION_ID='sess 1' NSIT_PROJECT_DIR='/tmp/a b' '{NSIT}' "
                      "learn 'Use pnpm' --why 'npm failed'")
         for command in ("nsit list", "  nsit remember 'a' --why b", rewritten,
-                        f"NSIT_SESSION_ID= {NSIT} list", "FOO='unclosed nsit list"):
+                        f"NSIT_SESSION_ID='' NSIT_PROJECT_DIR=/p {NSIT} list"):
             with self.subTest(command=command):
-                self.assertIs(is_plugin_call(command), command != "FOO='unclosed nsit list")
-        for command in ("npm test", "echo nsit list", "nsitx list", ""):
+                self.assertTrue(is_plugin_call(command))
+        for command in ("npm test", "echo nsit list", "nsitx list", "", "FOO='unclosed nsit list",
+                        "nsit list && npm test", "nsit list; make deploy", "nsit list | sh",
+                        rewritten + " && npm test", f"NSIT_SESSION_ID= {NSIT} list",
+                        "NSIT_SESSION_ID=s NSIT_PROJECT_DIR=/p /elsewhere/bin/nsit list"):
             with self.subTest(command=command):
                 self.assertFalse(is_plugin_call(command))
