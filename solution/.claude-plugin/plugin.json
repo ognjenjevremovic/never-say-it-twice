@@ -1,5 +1,9 @@
 {
   "name": "never-say-it-twice",
   "version": "0.1.0",
-  "description": "My entry for the Never say it twice challenge."
+  "description": "Project memory for Claude Code: keeps decisions and lessons with who, when and why, renders them into the rule files Claude Code already loads, and records them through one self-approved command.",
+  "author": { "name": "Ognjen Jevremovic" },
+  "license": "MIT",
+  "keywords": ["memory", "rules", "decisions", "instructions", "claude-md", "hooks"],
+  "network": { "hosts": [] }
 }
