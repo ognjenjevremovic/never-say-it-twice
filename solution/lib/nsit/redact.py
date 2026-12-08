@@ -96,6 +96,9 @@ never always only still also now
 """.split())
 # Joining words a list of values never holds: "tokens were revoked, then reissued".
 _JOINERS = frozenset("then so but or and which because since while when".split())
+_API_VERSION = re.compile(r"v\d+(?:(?:alpha|beta)\d+)?")
+# `kubectl … get secret NAME`: the name is a resource, not a value. Matched right before the secret word.
+_KUBECTL_SECRET = re.compile(r"\bkubectl\b[^\n]{0,160}?\b(?:get|describe|delete)[^\S\n]+$")
 _EXPLICIT = re.compile(r"\b(?:is|are|was|were)\b|[:=]|->", re.IGNORECASE)
 
 
@@ -111,12 +114,13 @@ def _said_value(value: str, explicit: bool, words=_PROSE):
 def _redact_said(m) -> str:
     explicit = bool(_EXPLICIT.search(m.group(2)))
     if m.group(2).isspace() or not (explicit or "," in m.group(2)):
-        # Only a space before it ("use password X"): it must look like a credential, not a name such as
-        # `get secret app1-tls`, `token v1beta1` or `unexpected token '='`: unquoted, a letter and a digit,
-        # and mixed case or 12+ characters (REVIEW-12 P3).
+        # Only a space before it ("use password X"): an unquoted value of 6+ characters with a letter and a
+        # digit, in any case, goes. Only two name shapes stay: an API version (`token v1beta1`) and the
+        # resource after `kubectl get|describe|delete secret` (REVIEW-12 P3: never keep a secret).
         core = m.group(3).rstrip(_TRAILING)
-        if not (re.fullmatch(r"(?=[^\"']*[A-Za-z])(?=[^\"']*[0-9])[^\"']{6,}", core)
-                and (len(core) >= 12 or (re.search(r"[A-Z]", core) and re.search(r"[a-z]", core)))):
+        if (not re.fullmatch(r"(?=[^\"']*[A-Za-z])(?=[^\"']*[0-9])[^\"']{6,}", core)
+                or _API_VERSION.fullmatch(core)
+                or _KUBECTL_SECRET.search(m.string, max(0, m.start() - 200), m.start(1))):
             return m.group(0)
     first = _said_value(m.group(3), explicit)
     if first is None:
