@@ -67,15 +67,25 @@ Updated as work lands. Times are UTC, 2026-12-08.
 
 | Issue | Branch | State |
 |---|---|---|
-| 01 Foundation | `feat/01-foundation` | Built 08:45. Review REVIEW-01: changes required (C1 JSON corruption by redaction, I1 cap-before-redact, I2 regex speed, M1–M6). Remediation in progress, plus decided changes: handler isolation, locked session state, recorded-turn marker after success, protocol says run `nsit` alone, one Python start per hook. |
-| 02 Scope | `feat/02-scope` | Built 08:43. REVIEW-02: changes required (I1 redaction rewrites patterns, I2 lost surfaced ids under parallel hooks). Waits for 01 to merge. |
-| 03 End conditions, staleness | `feat/03-end-conditions` | Building since 09:05 |
-| 04 Enforcement | `feat/04-enforcement` | Built 08:43. REVIEW-04: changes required (invalid glob fails open, redaction rewrites patterns, braces refused, symlink bypass). Waits for 01 to merge. |
-| 05 Failures | `feat/05-failures` | Building since 09:05 |
-| 06 Clean | | Next, after 03 (it adds a scanner check) |
-| 07 Capture gates | | After 05 |
-| 08 Proof and hand-in | | After 07 |
-| 09 Integration and protocol | | Added at 09:00; after 02–07 merge |
+| 01 Foundation | `feat/01-foundation` | **On `main`** (51c2567). REVIEW-01 changes required; all 14 items remediated test-first. |
+| 02 Scope | `feat/02-scope` | **On `main`** (a913946). REVIEW-02 changes required; remediated (patterns never redacted, locked surfaced ids, a glob matcher that cannot backtrack). |
+| 03 End conditions, staleness | `feat/03-end-conditions` | **On `main`** (2ca2ee9). REVIEW-03 changes required; remediated (strict `merged:` matching, scanner false positives removed, baseline fallback). |
+| 04 Enforcement | `feat/04-enforcement` | **On `main`** (801a120). REVIEW-04 changes required; remediated (invalid globs refused, braces accepted, symlink and case bypasses closed; block wins over the scope gate). |
+| 05 Failures | `feat/05-failures` | **On `main`** (0ea64a5). REVIEW-05 changes required; remediated (`--failed`, lesson matched to its failure, operators never relate commands). |
+| 06 Clean | `feat/06-clean` | Built. REVIEW-06 changes required (a reversal was confirmed as a duplicate; incidental overlaps refused; a shifted `--replaces-line` could remove the wrong line; a duplicate dropped `--until`). Remediation in progress. |
+| 07 Capture gates | `feat/07-gates` | Built. REVIEW-07 changes required (questions read as decisions; repeats in questions missed). Remediation in progress. |
+| 08 Proof and hand-in | `feat/08-e2e` | E2E runner **on `main`**. Two runner defects fixed: a test deleted the system temp folder; the stream parser crashed on string messages. README and demo script come after ISSUE-09. |
+| 09 Integration and protocol | | After 06 and 07. Scope grew from e2e evidence: no surface-deny for a rule recorded in the same session; relatedness for env, flag and `script:variant` differences; an enforcement hint for "never" rules; `./check` clean of sample secrets. |
+
+### End-to-end evidence so far (real Claude Code, `./try-plugin` flags)
+| Scenario | Result | Note |
+|---|---|---|
+| Remember | 10/10 | |
+| Stale instruction | 1/1 | |
+| Only where it belongs | 9/9 | |
+| Ends by itself | 9/9 | |
+| Learn from failure | 4/6 | The template let Claude skip the failing script; the template is being changed so a failure always happens. |
+| Blocked when broken | 7/8 | Claude obeyed but stored no block pattern; ISSUE-09 adds an enforcement hint, and the consolidated protocol names the options. |
 
 ### Decisions taken during delivery
 - **Every hook handler is isolated:** one failing feature never silences the others. This was the REVIEW-01 Q2 question; it changes ISSUE-01's all-or-nothing contract on purpose.
