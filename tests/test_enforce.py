@@ -131,6 +131,14 @@ class DetectCommandTest(EnforceTest):
         self.assertEqual(self.pre_bash("nsit retire r1 --why 'npm is fine'")["permissionDecision"], "allow")
         self.assertEqual(self.rule()["enforce"]["breaks"], 0)
 
+    def test_a_command_another_rule_blocks_is_not_counted(self):
+        self.remember("Never npm publish", "--why", "releases go through CI",
+                      "--block-command", r"npm\s+publish")
+        out = self.pre_bash("npm publish")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertNotIn("rule r1", out["permissionDecisionReason"])
+        self.assertEqual(self.rule()["enforce"]["breaks"], 0)
+
     def test_the_counted_command_is_redacted(self):
         self.pre_bash("npm publish --token=ghp_" + "a1B2" * 10)
         detail = [h for h in self.rule()["history"] if h["event"] == "broken"][0]["detail"]
