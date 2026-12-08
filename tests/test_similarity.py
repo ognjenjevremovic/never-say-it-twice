@@ -36,6 +36,18 @@ CASES = [
     ("Customers are called members", "Members get a discount on Fridays", NEITHER),
     ("Keep migrations in db/migrations", "Never edit applied migrations in db/migrations", RELATED),
     ("Use tabs", "Use tabs", DUPLICATE),
+    # A reversal is related, never a duplicate: same words, other direction (REVIEW-06 C1).
+    ("Mock the database in unit tests", "Do not mock the database in unit tests", RELATED),
+    ("Always rebase feature branches on main before merging",
+     "Never rebase feature branches on main before merging", RELATED),
+    ("Use semicolons in TypeScript files", "Never use semicolons in TypeScript files", RELATED),
+    ("Use pnpm, not npm", "Use npm, not pnpm", RELATED),
+    ("Use pnpm instead of npm", "Use npm instead of pnpm", RELATED),
+    ("Install packages with pnpm rather than npm", "Install packages with npm rather than pnpm", RELATED),
+    ("Prefer pnpm over npm", "Prefer npm over pnpm", RELATED),
+    ("Don't commit generated files to the repo", "Commit generated files to the repo", RELATED),
+    ("No semicolons in the TypeScript sources", "Semicolons in the TypeScript sources", RELATED),
+    ("Do not mock the database in unit tests", "Never mock the database in the unit tests", DUPLICATE),
 ]
 
 
@@ -66,7 +78,10 @@ class NormaliseTest(unittest.TestCase):
         ("Run `npm run build` first.", ["run", "npm run build", "first"]),
         ("Keep src/api_v2/index.ts and ./bin/x-y tidy", ["keep", "src/api_v2/index.ts", "./bin/x-y", "tidy"]),
         ("The tests are in the folder", ["tests", "folder"]),
-        ("Don't use yarn.", ["dont", "use", "yarn"]),
+        ("Don't use yarn.", ["not", "use", "yarn"]),
+        ("Use pnpm instead of npm, rather than yarn", ["use", "pnpm", "not", "npm", "not", "yarn"]),
+        ("Prefer pnpm over npm", ["prefer", "pnpm", "not", "npm"]),
+        ("Expose the API over GraphQL", ["expose", "api", "over", "graphql"]),
         ("", []),
     ]
 

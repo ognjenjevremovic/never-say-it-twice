@@ -220,7 +220,7 @@ MAX_CANDIDATES = 1000
 
 
 def _candidates(scan) -> list:
-    """`(file, line, tokens, own)`: each list item or sentence of at least MIN_TOKENS tokens in the human files,
+    """`(file, line, tokens, own, text)`: each list item or sentence of at least MIN_TOKENS tokens in the human files,
     then each rendered kept rule (`own`), at most MAX_CANDIDATES."""
     out = []
     for f in scan.files:
@@ -228,12 +228,12 @@ def _candidates(scan) -> list:
             for sentence in sentences:
                 tokens = similarity.tokens(sentence)
                 if len(tokens) >= MIN_TOKENS:
-                    out.append((f.rel, number, tokens, False))
+                    out.append((f.rel, number, tokens, False, sentence))
     for rule in ledger.active(scan.data):
         tokens = similarity.tokens(rule.get("text", ""))
         if len(tokens) >= MIN_TOKENS and render.file_for(scan.project, rule):
             file, number = scanner._rule_location(scan, rule)
-            out.append((file, number, tokens, True))
+            out.append((file, number, tokens, True, rule.get("text", "")))
     return out[:MAX_CANDIDATES]
 
 
@@ -244,18 +244,20 @@ def cross_file_duplicates(scan) -> list:
     by_size = sorted(range(len(candidates)), key=lambda k: len(candidates[k][2]))
     pairs = set()
     for at, i in enumerate(by_size):
-        file_a, _, tokens_a, own_a = candidates[i]
+        file_a, _, tokens_a, own_a, text_a = candidates[i]
         for j in by_size[at + 1:]:
-            file_b, _, tokens_b, own_b = candidates[j]
+            file_b, _, tokens_b, own_b, text_b = candidates[j]
             if len(tokens_a) < similarity.DUPLICATE_AT * len(tokens_b):
                 break  # sorted by size: every later set is too big for a Jaccard of DUPLICATE_AT
             if file_a == file_b or (own_a and own_b):
                 continue
-            if len(tokens_a & tokens_b) / len(tokens_a | tokens_b) >= similarity.DUPLICATE_AT:
+            if (len(tokens_a & tokens_b) / len(tokens_a | tokens_b) >= similarity.DUPLICATE_AT
+                    and similarity.direction(text_a) == similarity.direction(text_b)):
                 pairs.add((min(i, j), max(i, j)))
     found, seen = [], set()
     for i, j in sorted(pairs):
-        (file_a, line_a, _, _), (file_b, line_b, _, _) = candidates[i], candidates[j]
+        file_a, line_a = candidates[i][:2]
+        file_b, line_b = candidates[j][:2]
         if (file_a, line_a, file_b, line_b) not in seen:
             seen.add((file_a, line_a, file_b, line_b))
             found.append(scanner.finding(file_a, line_a,

@@ -58,6 +58,17 @@ class RelatedRuleTest(CleanTest):
         self.assertIn(self.ADVICE, r.out)
         self.assert_unchanged()
 
+    def test_a_reversed_rule_is_related_not_confirmed(self):
+        for first, reversal in (("Mock the database in unit tests", "Do not mock the database in unit tests"),
+                                ("Always rebase feature branches before merging",
+                                 "Never rebase feature branches before merging")):
+            with self.subTest(reversal):
+                self.assertEqual(self.remember(first, "--force-new").code, 0)
+                r = self.remember(reversal)
+                self.assertEqual(r.code, 3, r)
+                self.assertNotIn("confirmed", r.out)
+                self.assertIn("--replaces", r.out)
+
     def test_a_duplicate_with_another_scope_is_related(self):
         r = self.remember("Use npm", "--paths", "web/**")
         self.assertEqual(r.code, 3, r)
@@ -250,6 +261,11 @@ class CrossFileDuplicateTest(CleanTest):
         r = self.hook("session-start", {"hook_event_name": "SessionStart", "source": "startup"})
         self.assertIn("CLAUDE.md:7 and AGENTS.md:3 say nearly the same thing",
                       r.json()["hookSpecificOutput"]["additionalContext"])
+
+    def test_lines_that_say_the_opposite_are_not_reported_as_the_same(self):
+        self.write("CLAUDE.md", "- Mock the database in unit tests.\n")
+        self.write("AGENTS.md", "- Do not mock the database in unit tests.\n")
+        self.assertEqual(self.stale(), [])
 
     def test_a_clean_project_has_no_such_finding(self):
         self.write("CLAUDE.md", "- Run the linter before every commit to main.\n- Use pnpm.\n"
