@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 from pathlib import Path
 
 from . import ledger
@@ -53,8 +54,14 @@ def fingerprint(f: dict) -> str:
     return hashlib.sha256(f"{f['file']}\0{f['problem']}".encode("utf-8")).hexdigest()[:16]
 
 
+def _printable(text) -> str:
+    """Escape control and format characters: findings quote file text, which reaches a terminal and Claude."""
+    return "".join(c if unicodedata.category(c) not in ("Cc", "Cf") else f"\\x{ord(c):02x}"
+                   for c in str(text))
+
+
 def describe(f: dict) -> str:
-    return f"- {f['file']}:{f['line']}: {f['problem']}. {f['suggestion']}."
+    return _printable(f"- {f['file']}:{f['line']}: {f['problem']}. {f['suggestion']}.")
 
 
 class InstructionFile:
@@ -193,8 +200,10 @@ def _make_targets(lines: list):
         if not m:
             continue
         for name in m.group(1).split():
-            if "%" in name:
-                patterns.append(re.escape(name).replace("%", ".+"))
+            if name.count("%") == 1:
+                patterns.append(tuple(name.split("%")))
+            elif "%" in name:
+                continue
             elif not name.startswith(".") and "$" not in name:
                 targets.add(name)
     return targets, patterns
@@ -298,7 +307,8 @@ def missing_make_targets(scan: Scan) -> list:
         for number, code in f.code():
             for m in _MAKE.finditer(code):
                 name = m.group(1)
-                if name in targets or any(re.fullmatch(p, name) for p in patterns):
+                if name in targets or any(len(name) > len(pre) + len(suf) and name.startswith(pre)
+                                          and name.endswith(suf) for pre, suf in patterns):
                     continue
                 out.append(finding(f.rel, number, f"`{m.group(0)}`: the Makefile has no target `{name}`",
                                    _choices("targets", targets)))
@@ -306,6 +316,7 @@ def missing_make_targets(scan: Scan) -> list:
 
 
 def _glob_regex(glob: str) -> str:
+    glob = re.sub(r"\*{3,}", "**", glob)
     out, i = [], 0
     while i < len(glob):
         if glob.startswith("**/", i):

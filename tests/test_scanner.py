@@ -134,3 +134,10 @@ class ScannerTest(ProjectTest):
     def test_at_most_every_finding_is_listed_by_check(self):
         self.write({"CLAUDE.md": "".join(f"`gone/{i}`\n" for i in range(12))})
         self.assertEqual(len(self.findings()), 12)
+
+    def test_control_characters_in_a_finding_are_escaped(self):
+        self.write({"CLAUDE.md": "See `gone/\x1bx\u202ey`.\n"})
+        (finding,) = self.findings()
+        self.assertNotIn("\x1b", finding)
+        self.assertNotIn("\u202e", finding)
+        self.assertIn("gone/\\x1bx\\x202ey", finding)
