@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs the behaviour tests on Python 3.9 (/usr/bin/python3, when present) and on the newest python3.
+# Runs the behaviour tests on Python 3.9 (/usr/bin/python3, when present) and on the newest python3,
+# then shellcheck on the wrapper and `claude plugin validate`, each when installed.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
@@ -14,4 +15,12 @@ for py in $pythons; do
   echo "== $("$py" --version 2>&1) ($py)"
   if ! "$py" -m unittest discover -s tests -t . "$@"; then status=1; fi
 done
+if command -v shellcheck >/dev/null 2>&1; then
+  echo "== shellcheck solution/bin/nsit"
+  shellcheck solution/bin/nsit || status=1
+fi
+if command -v claude >/dev/null 2>&1; then
+  echo "== claude plugin validate solution"
+  if ! out=$(claude plugin validate solution 2>&1); then printf '%s\n' "$out"; status=1; fi
+fi
 exit "$status"
