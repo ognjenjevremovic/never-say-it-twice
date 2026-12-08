@@ -17,7 +17,16 @@ turn_off() {
   exit 1
 }
 
-here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || turn_off "$@"
+# Follow links to the real file, so a link to nsit in a PATH folder still finds the plugin's lib.
+self=$0
+while [ -L "$self" ] && target=$(readlink -- "$self" 2>/dev/null); do
+  case $target in
+    /*) self=$target ;;
+    *) self=$(dirname -- "$self")/$target ;;
+  esac
+done
+
+here=$(CDPATH='' cd -- "$(dirname -- "$self")" && pwd -P) || turn_off "$@"
 lib="$here/../lib"
 py="${NSIT_PYTHON:-python3}"
 

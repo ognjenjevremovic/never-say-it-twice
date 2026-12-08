@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
-from tests.support import ProjectTest
+from tests.support import NSIT, ProjectTest
 
 OFF = "never-say-it-twice is off: it needs python3 3.9 or later."
 
@@ -90,3 +92,47 @@ class FakePythonTest(ProjectTest):
         r = self.nsit("list")
         self.assertEqual(r.code, 0, r)
         self.assertNotIn("shadowed", r.err)
+
+
+class SymlinkTest(ProjectTest):
+    """People link the CLI into their own PATH; the wrapper must still find the plugin's library."""
+
+    def link(self, name: str, target) -> Path:
+        folder = self.tmp / "elsewhere"
+        folder.mkdir(exist_ok=True)
+        path = folder / name
+        path.symlink_to(target)
+        return path
+
+    def assert_works(self):
+        r = self.nsit("list")
+        self.assertEqual(r.code, 0, r)
+        self.assertNotIn("Error", r.err)
+        r = self.hook("session-start")
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(r.err, "", r)
+        return r
+
+    def via(self, binary):
+        direct = self.assert_works()
+        self.binary = binary
+        linked = self.assert_works()
+        self.assertEqual(linked.out, direct.out)
+
+    def test_the_direct_call_works(self):
+        self.assert_works()
+
+    def test_an_absolute_symlink(self):
+        self.via(self.link("nsit", NSIT))
+
+    def test_a_relative_symlink(self):
+        folder = self.tmp / "elsewhere"
+        folder.mkdir(exist_ok=True)
+        self.via(self.link("nsit", os.path.relpath(NSIT, folder)))
+
+    def test_a_symlink_to_a_symlink(self):
+        self.link("first", NSIT)
+        (self.tmp / "bin").mkdir()
+        second = self.tmp / "bin" / "nsit"
+        second.symlink_to("../elsewhere/first")
+        self.via(second)
