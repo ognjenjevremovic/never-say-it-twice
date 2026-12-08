@@ -36,6 +36,14 @@ def _in_folders(rel: str, patterns: list) -> bool:
 
 def _surface_once(ctx, rules: list) -> list:
     """The rules not yet surfaced in this session, now marked surfaced."""
+    return mark_surfaced(ctx.project, ctx.session_id, rules)
+
+
+def mark_surfaced(project, session_id, rules: list) -> list:
+    """Mark rules surfaced in the session; returns those that were not yet.
+
+    Recording commands call it too: a rule Claude just recorded, learned or updated is one it knows.
+    """
     fresh = []
 
     def change(data):
@@ -47,7 +55,7 @@ def _surface_once(ctx, rules: list) -> list:
         data["surfaced"] = seen
 
     if rules:
-        state.update(ctx.project, ctx.session_id, change)
+        state.update(project, session_id, change)
     return fresh
 
 
