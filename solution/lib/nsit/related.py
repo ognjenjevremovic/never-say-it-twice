@@ -1,0 +1,132 @@
+"""Command words: is a command the plugin's own, and is a working command a fix for a failed one?"""
+from __future__ import annotations
+
+import re
+import shlex
+
+from . import guard
+
+TRIVIAL = frozenset(
+    "ls cd cat echo pwd head tail grep rg find which mkdir touch cp mv rm sed awk wc sort less more "
+    "file stat true false".split()
+)
+TRIVIAL_GIT = frozenset({"status", "log", "diff", "show"})
+RUNNERS = frozenset(
+    "npm pnpm yarn bun npx pnpx bunx node python python3 py uv uvx poetry pipenv sh bash zsh make run "
+    "exec -m dlx".split()
+)
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_OPERATOR_CHARS = set(";&|<>()")
+_FALLBACK_TOKENS = re.compile(r"[;&|<>()]+|[^\s;&|<>()]+")
+
+
+def _tokens(command: str) -> list:
+    """Words and shell operators (`&&`, `|`, `2>&1` as `2`, `>&`, `1`), quotes removed."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        return list(lexer)
+    except ValueError:
+        return [t.strip("'\"") for t in _FALLBACK_TOKENS.findall(command)]
+
+
+def _is_operator(token: str) -> bool:
+    return bool(token) and set(token) <= _OPERATOR_CHARS
+
+
+def simple_commands(command: str) -> list:
+    """The simple commands of a command line, split on `&&`, `||`, `;`, `|` and `&`, each without its
+    redirections (`> out.log`, `2>&1`, `<<EOF`) and leading environment assignments."""
+    commands, words = [], []
+    tokens = _tokens(str(command))
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if _is_operator(token) and ("<" in token or ">" in token):
+            if words and words[-1].isdigit() and len(words) > 1:
+                words.pop()  # the file descriptor of `2>`
+            i += 2  # the redirection and its target
+            continue
+        if _is_operator(token):
+            commands.append(_program(words))
+            words = []
+        else:
+            words.append(token)
+        i += 1
+    commands.append(_program(words))
+    return [c for c in commands if c]
+
+
+def _program(words: list) -> list:
+    """The words from the program on: leading environment assignments dropped."""
+    i = 0
+    while i < len(words) and _ASSIGNMENT.match(words[i]):
+        i += 1
+    return words[i:]
+
+
+def is_plugin_call(command) -> bool:
+    """The plugin's own command on its own: `nsit …` as the guard approves it, or the approved form
+    `NSIT_SESSION_ID=… NSIT_PROJECT_DIR=… '/…/bin/nsit' …`. A chained command is never one."""
+    return guard.is_own_command(command) or guard.rewritten_subcommand(command) is not None
+
+
+def normalise(command: str) -> str:
+    return " ".join(str(command).split())
+
+
+def _is_project_command(words: list) -> bool:
+    if not words:
+        return False
+    first = words[0]
+    if first in TRIVIAL:
+        return False
+    if first == "git" and len(words) > 1 and words[1] in TRIVIAL_GIT:
+        return False
+    return True
+
+
+def _main_command(command: str) -> list:
+    """The first simple command that does project work, so `cd app && pnpm test 2>&1 | tail` is
+    `pnpm test`; empty when there is none."""
+    return next((words for words in simple_commands(command) if _is_project_command(words)), [])
+
+
+def _significant(words: list) -> set:
+    tokens = set()
+    for word in words:
+        if word.startswith("-"):
+            continue
+        if "/" in word:
+            word = word.rstrip("/").rsplit("/", 1)[-1]
+        if word and word not in RUNNERS:
+            tokens.add(word)
+    return tokens
+
+
+def command_tokens(command: str) -> set:
+    """The significant tokens of a command's main simple command."""
+    return _significant(_main_command(command))
+
+
+_PROSE_WORD = re.compile(r"[\w.:@+/-]+")
+
+
+def shared_words(command: str, text: str) -> int:
+    """How many significant tokens of `command` appear as words in `text`, ignoring case."""
+    words = set()
+    for word in _PROSE_WORD.findall(str(text)):
+        word = word.strip(".:,-").rstrip("/").rsplit("/", 1)[-1].lower()
+        if word:
+            words.add(word)
+    return len({t.lower() for t in command_tokens(command)} & words)
+
+
+def related(failed: str, worked: str) -> bool:
+    """True when `worked` looks like the fixed form of `failed`: both run project commands, they are not
+    the same command, and their main simple commands share a significant token."""
+    if is_plugin_call(failed) or is_plugin_call(worked):
+        return False
+    if normalise(failed) == normalise(worked):
+        return False
+    return bool(command_tokens(failed) & command_tokens(worked))

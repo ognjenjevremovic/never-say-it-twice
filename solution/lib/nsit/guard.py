@@ -74,9 +74,10 @@ def with_context(command: str, session_id: str | None, root: str) -> str:
     )
 
 
-def recorded_subcommand(command) -> str | None:
-    """The recording subcommand of a command this guard rewrote, or None for anything else."""
-    if not isinstance(command, str):
+def rewritten_subcommand(command) -> str | None:
+    """The subcommand of a command this guard rewrote (session id, project root, the plugin's own
+    binary, a known subcommand, nothing chained), or None for anything else."""
+    if not isinstance(command, str) or not _quoting_is_safe(command):
         return None
     try:
         words = shlex.split(command)
@@ -84,6 +85,12 @@ def recorded_subcommand(command) -> str | None:
         return None
     if (len(words) >= 4 and words[0].startswith("NSIT_SESSION_ID=")
             and words[1].startswith("NSIT_PROJECT_DIR=") and words[2] == OWN_BINARY
-            and words[3] in RECORDING):
+            and words[3] in SUBCOMMANDS):
         return words[3]
     return None
+
+
+def recorded_subcommand(command) -> str | None:
+    """The recording subcommand of a command this guard rewrote, or None for anything else."""
+    sub = rewritten_subcommand(command)
+    return sub if sub in RECORDING else None
