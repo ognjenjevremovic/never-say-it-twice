@@ -112,6 +112,30 @@ class RedactionTest(ProjectTest):
         self.assertNotIn(blob, text)
         self.assertNotIn(hexed, text)
 
+    def test_ordinary_paths_are_left_alone(self):
+        paths = [
+            "apps/web/src/features/checkout2/PaymentFormV2Container.tsx",
+            "backend/app/services/payment_gateway_client_v2/retry_policy_2024.py",
+            "packages/design-system/src/components/DataTable2/data-table-pagination3.tsx",
+            "src/main/java/com/example/billing/InvoiceRepository2Impl.java",
+            "infra/terraform/modules/eks-cluster-v1-28/node_group_autoscaling.tf",
+        ]
+        for path in paths:
+            with self.subTest(path):
+                r = self.nsit("remember", f"Keep it in {path}", "--why", "x")
+                self.assertEqual(self.ledger()["rules"][-1]["text"], f"Keep it in {path}")
+                self.assertNotIn("looked like a secret", r.out)
+
+    def test_random_segment_inside_a_path_is_redacted(self):
+        token = "q8Xr2Lw9Zt4Mv7Ns1Pk6Hj3Fd5Gb0YcE"
+        self.nsit("remember", f"Uploads go to cdn/{token}/assets", "--why", "x")
+        self.assertEqual(self.ledger()["rules"][0]["text"], "Uploads go to cdn/[redacted]/assets")
+
+    def test_a_40_character_hex_sha_stays_redacted(self):
+        sha = "3f786850e387550fdab836ed7e6dc881de23001b"
+        self.nsit("remember", f"Pin the base image to {sha}", "--why", "x")
+        self.assertNotIn(sha, self.ledger()["rules"][0]["text"])
+
     def test_ordinary_text_is_left_alone(self):
         text = ("Run pnpm test:unit in packages/web-app-frontend/src/components before pushing; "
                 "the author: Grace said max_retries=3 on port 5432 with NODE_ENV=production")

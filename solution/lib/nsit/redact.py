@@ -59,15 +59,45 @@ def _redact_value(m) -> str:
 
 
 _CANDIDATE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{32,}(?![A-Za-z0-9+/=_-])")
-_SEGMENT = re.compile(r"[A-Za-z0-9+=]{16,}")
+_UNIT = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+")
 
 
-def _looks_random(token: str) -> bool:
-    """32+ characters of base64 or hex with a long letters-and-digits run (not a path or slug)."""
-    for segment in _SEGMENT.findall(token):
-        if re.search(r"[A-Za-z]", segment) and re.search(r"[0-9]", segment):
-            return True
-    return False
+def _word_like(part: str) -> bool:
+    """A lower, UPPER or CamelCase word with at most two short numbers: `PaymentFormV2Container`, `v1`."""
+    if part.isalpha() and (part.islower() or part.isupper()):
+        return True
+    if part.isdigit():
+        return len(part) <= 8
+    units = _UNIT.findall(part)
+    if "".join(units) != part:
+        return False
+    numbers = [u for u in units if u.isdigit()]
+    if len(numbers) > 2 or any(len(n) > 4 for n in numbers):
+        return False
+    words = [u for u in units if not u.isdigit()]
+    return len(words) == 1 or all(len(w) >= 3 or w.isupper() for w in words)
+
+
+def _word_like_segment(segment: str) -> bool:
+    """Kebab-case, snake_case and CamelCase names are words; so is an empty segment."""
+    return all(_word_like(part) for part in re.split(r"[-_]", segment) if part)
+
+
+def _random_segment(segment: str) -> bool:
+    return (len(segment) >= 16 and bool(re.search(r"[A-Za-z]", segment))
+            and bool(re.search(r"[0-9]", segment)) and not _word_like_segment(segment))
+
+
+def _redact_random(match) -> str:
+    """A path keeps its word-like segments and loses only random ones; a token goes whole."""
+    token = match.group(0)
+    segments = token.split("/")
+    odd = [s for s in segments if not _word_like_segment(s)]
+    if not odd:
+        return token
+    if "+" in token or "=" in token or len(odd) * 2 >= len(segments):
+        return MARK if re.search(r"[0-9]", token) else token  # the rule covers letters mixed with digits
+    return "/".join(MARK if _random_segment(s) else s for s in segments)
 
 
 def redact(text: str) -> str:
@@ -78,4 +108,4 @@ def redact(text: str) -> str:
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     text = _KEY_VALUE.sub(_redact_value, text)
-    return _CANDIDATE.sub(lambda m: MARK if _looks_random(m.group(0)) else m.group(0), text)
+    return _CANDIDATE.sub(_redact_random, text)
