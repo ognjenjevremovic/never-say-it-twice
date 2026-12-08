@@ -42,6 +42,38 @@ def bash_command(ctx) -> str | None:
     return command
 
 
+def _sentence(text: str) -> str:
+    text = str(text or "").strip()
+    return text if text.endswith((".", "!", "?", "…")) else text + "."
+
+
+def lesson_for(project, command: str) -> dict | None:
+    """The newest active lesson learned from this very command."""
+    wanted = normalise(clip(command, COMMAND_LIMIT))
+    for rule in reversed(ledger.active(ledger.load(project))):
+        source = rule.get("source") or {}
+        if (rule.get("kind") == "lesson" and source.get("type") == "failure"
+                and normalise(source.get("command") or "") == wanted):
+            return rule
+    return None
+
+
+def stop_repeat(ctx):
+    """Deny a command a lesson says fails, once per session, so the lesson arrives before the action."""
+    command = bash_command(ctx)
+    if command is None or not ctx.session_id:
+        return None
+    rule = lesson_for(ctx.project, command)
+    if rule is None or rule.get("id") in (state.load(ctx.project, ctx.session_id).get("lessons_shown") or []):
+        return None
+    state.update(ctx.project, ctx.session_id, lambda data: data.update(
+        lessons_shown=(data.get("lessons_shown") or []) + [rule.get("id")]))
+    error = (rule.get("source") or {}).get("error") or "no error kept"
+    return {"permission": "deny", "reason": (
+        f"This command failed here before ({error}). Lesson {rule.get('id')}: {_sentence(rule.get('text'))} "
+        f"Why: {_sentence(rule.get('why'))} Run it again unchanged if you are sure it applies now.")}
+
+
 def keep_failure(ctx):
     command = bash_command(ctx)
     if command is None or ctx.event.get("is_interrupt") is True:
@@ -56,7 +88,10 @@ def keep_failure(ctx):
 
     state.update(ctx.project, ctx.session_id, change)
     count_failure(ctx.project, ctx.session_id, entry)
-    return None
+    rule = lesson_for(ctx.project, command)
+    if rule is None:
+        return None
+    return {"context": f"Known: lesson {rule.get('id')}: {_sentence(rule.get('text'))}"}
 
 
 def count_failure(project, session_id, entry: dict) -> None:
@@ -151,5 +186,6 @@ def run_learn(args, project) -> int:
 
 def register():
     command("learn", "keep a lesson: what works here, after a command that failed", configure_learn, run_learn)
+    on("PreToolUse", stop_repeat)
     on("PostToolUseFailure", keep_failure)
     on("PostToolUse", pair_fix)

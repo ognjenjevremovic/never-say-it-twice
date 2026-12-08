@@ -220,3 +220,43 @@ class LearnTest(FailureTest):
         self.assertEqual((state["pending_failures"], state["pending_lessons"]), ([], []))
         self.assertEqual(self.ledger()["failures"], [
             f for f in self.ledger()["failures"] if f["command"] == "npm test"])
+
+
+class RecurrenceTest(FailureTest):
+    def setUp(self):
+        super().setUp()
+        self.command_fails("npm test")
+        self.work("pnpm test")
+        self.nsit("learn", "Run tests with pnpm test", "--why", "npm has no test script here",
+                  env={"NSIT_SESSION_ID": "sess-1"})
+
+    def attempt(self, command: str, session: str = "sess-1") -> dict:
+        event = self.bash_event(command, session=session)
+        r = self.hook("pre-tool-use", event)
+        self.assertEqual(r.code, 0, r)
+        return r.json()["hookSpecificOutput"] if r.out else {}
+
+    def test_repeat_is_denied_once_per_session_with_the_lesson(self):
+        first = self.attempt("npm   test", session="sess-2")
+        self.assertEqual(first["permissionDecision"], "deny")
+        self.assertEqual(first["permissionDecisionReason"],
+                         "This command failed here before (npm ERR! missing script: test). "
+                         "Lesson r1: Run tests with pnpm test. Why: npm has no test script here. "
+                         "Run it again unchanged if you are sure it applies now.")
+        self.assertEqual(self.attempt("npm test", session="sess-2"), {})
+        self.assertEqual(self.attempt("npm test", session="sess-3")["permissionDecision"], "deny")
+
+    def test_other_commands_and_ended_lessons_are_not_denied(self):
+        self.assertEqual(self.attempt("npm test --watch"), {})
+        self.assertEqual(self.attempt("pnpm test"), {})
+        data = self.ledger()
+        data["rules"][0]["status"] = "ended"
+        self.ledger_path.write_text(json.dumps(data))
+        self.assertEqual(self.attempt("npm test", session="sess-4"), {})
+
+    def test_a_failure_a_lesson_covers_answers_with_the_lesson(self):
+        r = self.command_fails("npm test", session="sess-5")
+        self.assertEqual(r.json()["hookSpecificOutput"],
+                         {"hookEventName": "PostToolUseFailure",
+                          "additionalContext": "Known: lesson r1: Run tests with pnpm test."})
+        self.assertEqual(self.command_fails("cargo test", session="sess-5").out, "")
