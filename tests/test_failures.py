@@ -411,6 +411,30 @@ class RelatedCommandLessonTest(FailureTest):
                 self.assertEqual(self.attempt(command, "s4"), {})
         self.assertEqual(self.attempt("npm test -- --watch", "s4")["permissionDecision"], "deny")
 
+    def test_learn_failed_keeps_the_fix_and_the_fix_is_never_denied(self):
+        self.command_fails("npm test", "Exit code 1\n# fail 1")
+        self.work("npm run test:ci")
+        r = self.nsit("learn", "Run the tests with npm run test:ci.", "--why", "npm test fails outside UTC",
+                      "--failed", "npm test", env={"NSIT_SESSION_ID": "sess-1"})
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(self.ledger()["rules"][-1]["source"]["fixed"], "npm run test:ci")
+        for command in ("npm run test:ci", "npm run test:ci -- --reporter dot"):
+            with self.subTest(command):
+                self.assertEqual(self.attempt(command, "s6"), {})
+        self.assertEqual(self.attempt("npm test -- --grep hours", "s6")["permissionDecision"], "deny")
+
+    def test_a_command_the_lesson_names_is_never_denied_even_without_a_kept_fix(self):
+        self.command_fails("npm test", "Exit code 1\n# fail 1", session="old")
+        self.command_fails("npm test", "Exit code 1\n# fail 1", session="older")
+        r = self.nsit("learn", "Run the tests with npm run test:ci.", "--why", "npm test fails outside UTC",
+                      "--failed", "npm test", env={"NSIT_SESSION_ID": "sess-9"})
+        self.assertEqual(r.code, 0, r)
+        self.assertNotIn("fixed", self.ledger()["rules"][-1]["source"])
+        for command in ("npm run test:ci", "pnpm test:ci -- --reporter dot"):
+            with self.subTest(command):
+                self.assertEqual(self.attempt(command, "s7"), {})
+        self.assertEqual(self.attempt("npm test -- --grep hours", "s7")["permissionDecision"], "deny")
+
     def test_unrelated_and_trivial_commands_are_not_denied(self):
         self.lesson("pnpm test", "TZ=UTC pnpm test", "Run the tests with TZ=UTC", "pnpm test fails outside UTC")
         for command in ("cargo build", "git status", "ls test", "pnpm lint"):

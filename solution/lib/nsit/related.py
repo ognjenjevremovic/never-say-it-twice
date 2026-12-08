@@ -174,3 +174,12 @@ def follows_fix(failed: str, fixed: str, command: str) -> bool:
         words = set(_tokens(str(command)))
         return all(w in words for w in added)
     return bool(normalise(fixed)) and normalise(fixed) in normalise(command)
+
+
+def names_a_new_word(failed: str, command: str, text: str) -> bool:
+    """Does `text` (a lesson) name a word of `command` that `failed` lacks (`test:ci`, `TZ=UTC`)? Flags,
+    runner words and filler aside. Then the command is what the lesson recommends."""
+    before = set(_tokens(str(failed)))
+    new = {w for w in _tokens(str(command)) if w not in before and not _is_operator(w)
+           and not w.startswith("-") and w not in RUNNERS and w not in _FILLER}
+    return any(re.search(r"(?<![\w:=-])" + re.escape(w) + r"(?![\w:=-])", str(text), re.IGNORECASE) for w in new)

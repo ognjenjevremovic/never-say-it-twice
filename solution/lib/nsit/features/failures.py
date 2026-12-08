@@ -22,7 +22,7 @@ from ..cli import UsageError
 from ..redact import redact
 from ..registry import command, on
 from . import expiry, remember
-from ..related import follows_fix, is_plugin_call, normalise, related, shared_words
+from ..related import follows_fix, is_plugin_call, names_a_new_word, normalise, related, shared_words
 
 COMMAND_LIMIT = 200
 SIGNATURE_LIMIT = 160
@@ -95,7 +95,8 @@ def _lesson_before(project, command: str, shown: list) -> tuple:
         if key_of(source, "command_key") == wanted:
             return rule, True
         failed, fixed = source.get("command") or "", source.get("fixed")
-        if related(failed, command) and not (fixed and follows_fix(failed, fixed, command)):
+        if (related(failed, command) and not (fixed and follows_fix(failed, fixed, command))
+                and not names_a_new_word(failed, command, rule.get("text") or "")):
             return rule, False
     return None, False
 
@@ -278,7 +279,8 @@ def _named_failure(project, failed: str, candidates: list) -> dict:
     except ValueError as exc:
         raise UsageError(f"nsit learn: {exc}")
     wanted = command_key(failed)
-    known = candidates + sorted(ledger.load(project).get("failures") or [], key=lambda f: f.get("last") or "")
+    # The session's own entries win: a pending lesson knows the fix, the ledger's failure entry does not.
+    known = sorted(ledger.load(project).get("failures") or [], key=lambda f: f.get("last") or "") + candidates
     for item in reversed(known):
         if key_of(item) == wanted:
             return {"command": item.get("command"), "key": wanted, "signature": item.get("signature") or "",
