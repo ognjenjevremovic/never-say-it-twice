@@ -5,7 +5,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .stream import Transcript
 
@@ -25,6 +25,8 @@ class Run:
         self.today = today
         self.sessions: Dict[str, Transcript] = {}
         self.instructions: List[dict] = []
+        self.outputs: Dict[str, str] = {}  # step label -> what an nsit step printed
+        self.steps: Dict[str, Tuple[bool, str]] = {}  # step label -> (worked, detail)
 
     def ledger(self) -> dict:
         text = self.read(LEDGER)

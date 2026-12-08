@@ -25,6 +25,7 @@ class Transcript:
     result: str = ""
     finished: bool = False
     cost_usd: float = 0.0
+    seconds: float = 0.0
     tool_calls: List[ToolCall] = field(default_factory=list)
     texts: List[str] = field(default_factory=list)
     denied_ids: Set[str] = field(default_factory=set)

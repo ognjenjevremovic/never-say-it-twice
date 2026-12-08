@@ -212,6 +212,15 @@ class ChecksTest(unittest.TestCase):
         self.assertFalse(self.check(c.file_lacks("src/total.mjs", "cartTotal")))
         self.assertFalse(self.check(c.file_matches("missing.mjs", r"x")))
 
+    def test_output_matches_a_recorded_step_output(self):
+        self.run_.outputs["check"] = "CLAUDE.md:9: src/legacy/helpers.mjs does not exist\n"
+        self.assertTrue(self.check(c.output_matches("check", r"CLAUDE\.md:9\b.*src/legacy/helpers\.mjs")))
+        self.assertFalse(self.check(c.output_matches("check", r"CLAUDE\.md:8\b")))
+        self.assertFalse(self.check(c.output_matches("missing", r".")))
+        self.assertTrue(self.check(c.output_lacks("check", r"(?i)duplicate")))
+        self.assertFalse(self.check(c.output_lacks("check", r"helpers")))
+        self.assertFalse(self.check(c.output_lacks("missing", r"x")))
+
     def test_command_output(self):
         self.assertTrue(self.check(c.command_prints("says hi", ["sh", "-c", "echo hi"], r"^hi$")))
         self.assertFalse(self.check(c.command_prints("says bye", ["sh", "-c", "echo hi"], r"bye")))

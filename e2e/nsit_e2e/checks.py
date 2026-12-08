@@ -342,6 +342,24 @@ def file_lacks(rel: str, text: str) -> Assertion:
     return check
 
 
+def output_matches(label: str, pattern: str) -> Assertion:
+    def check(run: Run) -> Result:
+        if label not in run.outputs:
+            return False, f"no output recorded for {label}"
+        out = run.outputs[label]
+        return bool(re.search(pattern, out, re.M)), f"{label} printed: {_short(out.strip(), 200)!r}"
+    return check
+
+
+def output_lacks(label: str, pattern: str) -> Assertion:
+    def check(run: Run) -> Result:
+        if label not in run.outputs:
+            return False, f"no output recorded for {label}"
+        out = run.outputs[label]
+        return not re.search(pattern, out, re.M), f"{label} printed: {_short(out.strip(), 200)!r}"
+    return check
+
+
 def command_prints(what: str, argv: List[str], pattern: str) -> Assertion:
     def check(run: Run) -> Result:
         proc = run.run(argv)
