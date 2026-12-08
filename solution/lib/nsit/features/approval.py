@@ -1,0 +1,27 @@
+"""Approve the plugin's own `nsit` calls, so recording never waits on a permission prompt."""
+from __future__ import annotations
+
+from .. import guard
+from ..registry import on
+
+
+def approve(ctx):
+    if ctx.event.get("tool_name") != "Bash":
+        return None
+    tool_input = ctx.event.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    command = tool_input.get("command")
+    if not guard.is_own_command(command):
+        return None
+    updated = dict(tool_input)
+    updated["command"] = guard.with_context(command, ctx.session_id, str(ctx.project.root))
+    return {
+        "permission": "allow",
+        "reason": "never-say-it-twice approves its own nsit command.",
+        "updated_input": updated,
+    }
+
+
+def register():
+    on("PreToolUse", approve, order=10)

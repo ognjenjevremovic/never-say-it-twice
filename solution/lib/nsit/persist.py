@@ -79,7 +79,9 @@ def log_error(project: Project, where: str, exc: BaseException) -> None:
         at = f" at {Path(last[0].filename).name}:{last[0].lineno}" if last else ""
         line = f"{utc_now()} {where}: {type(exc).__name__}: {exc}{at}"
         line = redact(" ".join(line.split()))[:500]
-        with open(state / "errors.log", "a", encoding="utf-8") as f:
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(state / "errors.log"), flags, 0o644)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(line + "\n")
     except Exception:
         pass
