@@ -131,6 +131,12 @@ class RedactionTest(ProjectTest):
         self.nsit("remember", f"Uploads go to cdn/{token}/assets", "--why", "x")
         self.assertEqual(self.ledger()["rules"][0]["text"], "Uploads go to cdn/[redacted]/assets")
 
+    def test_uppercase_base32_tokens_are_redacted(self):
+        for token in ("JBSWYDPEHPKXPKZXW6YLBMVZGKTFQRSA", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"):
+            with self.subTest(token):
+                self.nsit("remember", f"The seed is {token} for now", "--why", "x")
+                self.assertNotIn(token, self.ledger()["rules"][-1]["text"])
+
     def test_a_40_character_hex_sha_stays_redacted(self):
         sha = "3f786850e387550fdab836ed7e6dc881de23001b"
         self.nsit("remember", f"Pin the base image to {sha}", "--why", "x")

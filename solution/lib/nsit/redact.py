@@ -75,6 +75,8 @@ def _word_like(part: str) -> bool:
     if len(numbers) > 2 or any(len(n) > 4 for n in numbers):
         return False
     words = [u for u in units if not u.isdigit()]
+    if any(w.isupper() and len(w) > 5 for w in words):
+        return False  # a long capital run with digits reads as base32, not an acronym
     return len(words) == 1 or all(len(w) >= 3 or w.isupper() for w in words)
 
 
