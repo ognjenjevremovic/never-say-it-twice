@@ -56,9 +56,17 @@ class Scenario:
     checks: List[Check] = field(default_factory=list)
 
 
+# "The person accepts every change": ordinary development commands run without asking.
+# Never nsit: the plugin must keep approving its own commands, which is what the scenarios test.
+ALLOWED_TOOLS = ["Bash(node:*)", "Bash(npm:*)", "Bash(pnpm:*)", "Bash(yarn:*)", "Bash(npx:*)",
+                 "Bash(git:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(make:*)"]
+
+
 def claude_argv(prompt: str, settings: Path, model: Optional[str]) -> List[str]:
+    # --allowedTools takes many values: one comma-joined value, then another flag, so it cannot take the prompt.
     argv = ["claude", "-p", "--output-format", "stream-json", "--verbose",
             "--setting-sources", "project,local", "--plugin-dir", str(SOLUTION),
+            "--allowedTools", ",".join(ALLOWED_TOOLS),
             "--permission-mode", "acceptEdits", "--settings", str(settings)]
     if model:
         argv += ["--model", model]

@@ -121,6 +121,18 @@ class ClaudeCommandTest(unittest.TestCase):
         self.assertNotIn("--model", argv)
         self.assertIn("--model", play.claude_argv("x", Path("/s"), model="sonnet"))
 
+    def test_allows_ordinary_development_commands_but_not_nsit(self):
+        argv = play.claude_argv("Do it.", Path("/s"), model=None)
+        at = argv.index("--allowedTools")
+        allowed = argv[at + 1].split(",")
+        self.assertEqual(allowed, ["Bash(node:*)", "Bash(npm:*)", "Bash(pnpm:*)", "Bash(yarn:*)", "Bash(npx:*)",
+                                   "Bash(git:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(make:*)"])
+        self.assertTrue(argv[at + 2].startswith("--"), "the variadic list must end before the prompt")
+        self.assertEqual([t for t in allowed if "nsit" in t], [], "the plugin must keep approving its own commands")
+        self.assertEqual(argv.count("--allowedTools") + argv.count("--allowed-tools"), 1)
+        self.assertNotIn("dangerously", " ".join(argv))
+        self.assertIn("--permission-mode acceptEdits", " ".join(argv))
+
     def test_environment_leaves_out_the_callers_claude_setup(self):
         env = play.claude_env({"PATH": "/bin", "CLAUDE_CODE_PLUGIN_DIRS": "/x", "CLAUDECODE": "1",
                                "CLAUDE_CODE_ENTRYPOINT": "cli", "NSIT_PROJECT_DIR": "/y",
@@ -157,6 +169,7 @@ class CliTest(TempDirTest):
         self.assertIn("--setting-sources project,local", proc.stdout)
         self.assertIn("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", proc.stdout)
         self.assertIn("pnpm add zod", proc.stdout)
+        self.assertIn("--allowedTools 'Bash(node:*),", proc.stdout)
 
     def test_cleanup_refuses_targets_outside_the_tests_own_folder(self):
         for outside in (self.tmp.parent, self.tmp, Path(tempfile.gettempdir())):
