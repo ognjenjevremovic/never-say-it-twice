@@ -30,11 +30,43 @@ class SessionStateTest(ProjectTest):
         self.assertNotIn(SECRET_VALUE, raw)
         self.assertIn("[redacted]", raw)
 
-    def test_approval_records_a_recording_this_turn(self):
+    def approved(self, command: str) -> str:
+        r = self.hook("pre-tool-use", self.bash_event(command))
+        return r.json()["hookSpecificOutput"]["updatedInput"]["command"]
+
+    def ran(self, command: str):
+        return self.hook("post-tool-use", {"tool_name": "Bash", "tool_input": {"command": command},
+                                           "tool_response": {"stdout": "Kept r1", "stderr": ""}})
+
+    def test_approval_alone_records_nothing(self):
+        self.prompt("use pnpm")
+        self.approved("nsit remember 'Use pnpm' --why 'lockfile'")
+        self.assertIsNone(self.session().get("recorded_turn"))
+
+    def test_a_successful_recording_marks_the_turn(self):
         self.prompt("use pnpm")
         self.prompt("really, use pnpm")
-        self.hook("pre-tool-use", self.bash_event("nsit remember 'Use pnpm' --why 'lockfile'"))
+        r = self.ran(self.approved("nsit remember 'Use pnpm' --why 'lockfile'"))
+        self.assertEqual((r.code, r.out), (0, ""))
         self.assertEqual(self.session()["recorded_turn"], 2)
+
+    def test_every_recording_subcommand_counts(self):
+        for sub in ("learn 'Use pnpm test' --why 'npm test failed'", "update r1 --why x",
+                    "retire r1 --why 'merged'"):
+            with self.subTest(sub):
+                self.prompt("next")
+                self.ran(self.approved(f"nsit {sub}"))
+                self.assertEqual(self.session()["recorded_turn"], self.session()["turn"])
+
+    def test_reading_commands_and_lookalikes_record_nothing(self):
+        self.prompt("hi")
+        for command in (self.approved("nsit list"), self.approved("nsit help"),
+                        "nsit remember 'Use pnpm' --why 'lockfile'",
+                        "NSIT_SESSION_ID=sess-1 NSIT_PROJECT_DIR=/tmp /tmp/nsit remember 'x' --why y",
+                        "echo " + self.approved("nsit remember 'x' --why y")):
+            with self.subTest(command):
+                self.ran(command)
+                self.assertIsNone(self.session().get("recorded_turn"))
 
     def test_refused_command_records_nothing(self):
         self.prompt("hi")
@@ -52,3 +84,44 @@ class SessionStateTest(ProjectTest):
         files = [p.name for p in (self.state_dir / "sessions").iterdir()]
         self.assertEqual(len(files), 1)
         self.assertFalse((self.root / ".claude" / "evil.json").exists())
+
+
+class ConcurrentSessionStateTest(ProjectTest):
+    def test_parallel_hooks_lose_no_update(self):
+        import subprocess
+
+        from tests.support import NSIT, base_env
+
+        env = base_env(CLAUDE_PROJECT_DIR=str(self.root))
+        payload = json.dumps({"session_id": "sess-1", "prompt": "go"}).encode()
+        procs = [subprocess.Popen([str(NSIT), "hook", "user-prompt-submit"], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+                 for _ in range(12)]
+        for p in procs:
+            p.communicate(payload, timeout=30)
+        state = json.loads((self.state_dir / "sessions" / "sess-1.json").read_text())
+        self.assertEqual(state["turn"], 12)
+
+    def test_an_update_waits_for_the_session_state_lock(self):
+        import fcntl
+        import subprocess
+        import time
+
+        from tests.support import NSIT, base_env
+
+        self.state_dir.mkdir(parents=True)
+        with open(self.state_dir / "sessions.lock", "a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            proc = subprocess.Popen([str(NSIT), "hook", "user-prompt-submit"], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    env=base_env(CLAUDE_PROJECT_DIR=str(self.root)))
+            proc.stdin.write(json.dumps({"session_id": "sess-1", "prompt": "go"}).encode())
+            proc.stdin.close()
+            time.sleep(1.0)
+            written_while_locked = (self.state_dir / "sessions" / "sess-1.json").exists()
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        proc.wait(timeout=30)
+        proc.stdout.close()
+        proc.stderr.close()
+        self.assertFalse(written_while_locked)
+        self.assertEqual(json.loads((self.state_dir / "sessions" / "sess-1.json").read_text())["turn"], 1)

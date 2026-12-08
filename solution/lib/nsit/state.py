@@ -12,6 +12,7 @@ from .paths import Project
 from .redact import redact
 
 EXCERPT_LIMIT = 280
+REDACT_WINDOW = 2000
 KEEP_DAYS = 7
 
 
@@ -36,17 +37,27 @@ def update(project: Project, session_id: str | None, change) -> dict:
     """Load the session's state, let `change(state)` edit it, and save it. No-op without a session."""
     if not session_id:
         return {}
-    persist.ensure_state(project)
-    data = load(project, session_id)
-    data["session"] = session_id
-    change(data)
-    data["updated"] = persist.utc_now()
-    persist.write_json(project, _file(project, session_id), data)
+    with persist.locked(project, "sessions.lock"):
+        data = load(project, session_id)
+        data["session"] = session_id
+        change(data)
+        data["updated"] = persist.utc_now()
+        persist.write_json(project, _file(project, session_id), data)
     return data
 
 
 def excerpt(text: str) -> str:
-    return redact(" ".join(str(text).split()))[:EXCERPT_LIMIT]
+    """Redact a bounded window of the prompt first, then cut it, so no secret is cut in half."""
+    text = str(text)
+    window = text[:REDACT_WINDOW]
+    if len(text) > REDACT_WINDOW and not text[REDACT_WINDOW].isspace():
+        # The window cut a word in two. Drop its first half, unless the window is that one word:
+        # then no whitespace collapses and the excerpt ends long before the cut.
+        cut = len(window)
+        while cut and not window[cut - 1].isspace():
+            cut -= 1
+        window = window[:cut] or window
+    return redact(" ".join(window.split()))[:EXCERPT_LIMIT]
 
 
 def prune(project: Project, days: int = KEEP_DAYS) -> None:

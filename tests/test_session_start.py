@@ -27,6 +27,12 @@ class SessionStartTest(ProjectTest):
                        "nsit learn", "nsit retire", "nsit help"):
             self.assertIn(needle, text)
 
+    def test_protocol_says_nsit_runs_as_its_own_command(self):
+        text = self.protocol()
+        self.assertLessEqual(len(text), 1500)
+        for needle in ("its own command", "`;`", "`&&`", "pipe", "permission prompt"):
+            self.assertIn(needle, text)
+
     def test_protocol_states_facts_rather_than_orders(self):
         text = self.protocol().lower()
         for order in ("you must", "always ", "never ", "do not", "don't", "make sure"):
@@ -68,9 +74,10 @@ class SessionStartTest(ProjectTest):
         self.start()
         self.assertEqual((self.state_dir / ".gitignore").read_text(), "*\n")
 
-    def test_failing_handler_keeps_exit_zero_and_logs(self):
+    def test_corrupt_ledger_is_logged_and_the_protocol_still_arrives(self):
         self.ledger_path.parent.mkdir(parents=True)
         self.ledger_path.write_text("{broken")
         r = self.hook("session-start", {"source": "startup"})
-        self.assertEqual((r.code, r.out), (0, ""))
-        self.assertIn("hook session-start", (self.state_dir / "errors.log").read_text())
+        self.assertEqual(r.code, 0)
+        self.assertIn("nsit remember", r.json()["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("hook session-start feature protocol", (self.state_dir / "errors.log").read_text())

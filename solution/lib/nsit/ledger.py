@@ -1,16 +1,17 @@
 """The ledger store: the only reader-writer of `.claude/never-say-it-twice/memory.json`."""
 from __future__ import annotations
 
-import fcntl
 import json
 from contextlib import contextmanager
 
 from . import persist
+from .redact import redact
 from .paths import Project
 
 VERSION = 1
 TEXT_LIMIT = 300
 WHY_LIMIT = 300
+BY_LIMIT = 80
 
 
 class LedgerError(Exception):
@@ -36,18 +37,19 @@ def load(project: Project) -> dict:
 
 @contextmanager
 def transaction(project: Project):
-    """Load the ledger under an exclusive lock, yield it, and save it atomically if it changed."""
-    state = persist.ensure_state(project)
-    with open(state / "memory.lock", "a") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
-            data = load(project)
-            before = json.dumps(data, sort_keys=True)
-            yield data
-            if json.dumps(data, sort_keys=True) != before:
-                persist.write_json(project, project.ledger, data)
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    """Load the ledger under an exclusive lock and yield it; save it atomically if it changed.
+
+    The rule files are rebuilt before the lock is released, so they always match the saved ledger.
+    """
+    from . import render
+
+    with persist.locked(project, "memory.lock"):
+        data = load(project)
+        before = json.dumps(data, sort_keys=True)
+        yield data
+        if json.dumps(data, sort_keys=True) != before:
+            persist.write_json(project, project.ledger, data)
+        render.render(project, persist.redact_all(data))
 
 
 def next_id(data: dict) -> str:
@@ -70,14 +72,17 @@ def history(rule: dict, event: str, detail: str = "", at: str | None = None) -> 
 
 
 def new_rule(data: dict, kind: str, text: str, why: str, by: str, source: dict) -> dict:
-    """Append a new active rule with every schema field and return it."""
+    """Append a new active rule with every schema field and return it.
+
+    Text and why are redacted before they are capped, so a cap never cuts a secret in half.
+    """
     now = persist.utc_now()
     rule = {
         "id": next_id(data),
         "kind": kind,
-        "text": cap(text, TEXT_LIMIT),
-        "why": cap(why, WHY_LIMIT),
-        "by": by,
+        "text": cap(redact(text), TEXT_LIMIT),
+        "why": cap(redact(why), WHY_LIMIT),
+        "by": cap(redact(by), BY_LIMIT),
         "created": now,
         "source": source,
         "scope": {"paths": [], "commands": [], "prompts": []},

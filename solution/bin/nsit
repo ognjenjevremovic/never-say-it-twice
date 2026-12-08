@@ -1,9 +1,10 @@
 #!/bin/sh
 # nsit: the never-say-it-twice CLI and hook entry point.
-# Finds python3 3.9+ and runs the plugin's package with it in isolated mode.
+# Runs the plugin's package on python3 3.9+, in one interpreter launch per call.
 # Without a usable Python the plugin turns itself off: one warning at session start, never a hook error.
 
 off='never-say-it-twice is off: it needs python3 3.9 or later.'
+too_old=86
 
 turn_off() {
   if [ "${1:-}" = hook ]; then
@@ -21,9 +22,17 @@ lib="$here/../lib"
 py="${NSIT_PYTHON:-python3}"
 
 command -v "$py" >/dev/null 2>&1 || turn_off "$@"
-"$py" -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1 || turn_off "$@"
 
-"$py" -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from nsit.main import main; sys.exit(main(sys.argv[1:]))' "$lib" "$@"
+# The program parses on any Python and checks the version before importing anything. -E -s plus
+# dropping the current folder from sys.path is what -I does; -I itself would stop Python 2 and
+# 3.0-3.3 with a usage error before the version check could answer.
+"$py" -E -s -c 'import sys
+if sys.version_info < (3, 9): sys.exit(int(sys.argv[1]))
+sys.path[:] = [p for p in sys.path if p not in ("", ".")]
+sys.path.insert(0, sys.argv[2])
+from nsit.main import main
+sys.exit(main(sys.argv[3:]))' "$too_old" "$lib" "$@"
 status=$?
+if [ "$status" -eq "$too_old" ]; then turn_off "$@"; fi
 if [ "${1:-}" = hook ]; then exit 0; fi
 exit "$status"
