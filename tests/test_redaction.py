@@ -63,6 +63,8 @@ class RedactionTest(ProjectTest):
             '{"pass' + 'word": "hunter2x"}': "hunter2x",
             "secret_token: 'zz-top-99'": "zz-top-99",
             "redis:" + "//default:p@ss@w0rd@cache:6379": "w0rd",
+            "redis:" + "//:emptyuserpw@cache:6379": "emptyuserpw",
+            "amqp:" + "//bunny:pa/ss@w0rd2@mq/vhost": "w0rd2",
         }
         for text, value in cases.items():
             with self.subTest(text):

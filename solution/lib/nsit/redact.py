@@ -13,7 +13,7 @@ _SECRET_KEY = (
 # Ordered: whole blocks and structured forms first, then key=value, then anything that looks random.
 _PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----)?", re.S), MARK),
-    (re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+:[^/\s]*@"), r"\1" + MARK + "@"),
+    (re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]*:\S*@(?=[^\s@]*(?:[/\s]|$))"), r"\1" + MARK + "@"),
     (re.compile(r"\b([Bb]earer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 " + MARK),
     (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"), MARK),
     (re.compile(
