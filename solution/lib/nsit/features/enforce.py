@@ -190,11 +190,12 @@ def check_paths(ctx):
     tool_input = ctx.event.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
-    rel = project_path(ctx, tool_input.get("file_path") or tool_input.get("notebook_path"))
-    if rel is None:
+    paths = [p for p in (project_path(ctx, tool_input.get(k)) for k in ("file_path", "notebook_path")) if p]
+    if not paths:
         return None
     denied = [r for r in ledger.active(ledger.load(ctx.project))
-              if globs.matches(rel, _patterns(r, "block_paths")) and not ended_before_block(ctx, r)]
+              if any(globs.matches(p, _patterns(r, "block_paths")) for p in paths)
+              and not ended_before_block(ctx, r)]
     if not denied:
         return None
     return {"permission": "deny", "reason": "\n\n".join(block_reason(r) for r in denied)}

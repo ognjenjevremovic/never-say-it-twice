@@ -210,6 +210,15 @@ class BlockPathsTest(EnforceTest):
                      self.root / "src/app.ts", self.tmp / "src/checkout/a.ts"):
             self.assertEqual(self.pre_edit(str(path)), {}, path)
 
+    def test_either_path_key_is_checked(self):
+        event = {"session_id": "s", "tool_name": "NotebookEdit",
+                 "tool_input": {"file_path": "README.md", "notebook_path": "src/checkout/n.ipynb"}}
+        out = self.hook("pre-tool-use", event).json()["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+
+    def test_a_file_name_with_a_newline_is_still_matched(self):
+        self.assertEqual(self.pre_edit("src/checkout/a\nb.ts")["permissionDecision"], "deny")
+
     def test_a_dot_dot_path_is_resolved_first(self):
         path = str(self.root / "src/other/../checkout/a.ts")
         self.assertEqual(self.pre_edit(path)["permissionDecision"], "deny")

@@ -78,7 +78,7 @@ def _compile(glob: str):
         glob += "**"
     if "/" not in glob:
         glob = "**/" + glob
-    return re.compile(_translate(glob))
+    return re.compile(_translate(glob), re.DOTALL)
 
 
 def matches(path: str, globs) -> bool:
