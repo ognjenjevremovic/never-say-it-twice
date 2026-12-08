@@ -1,0 +1,29 @@
+#!/bin/sh
+# nsit: the never-say-it-twice CLI and hook entry point.
+# Finds python3 3.9+ and runs the plugin's package with it in isolated mode.
+# Without a usable Python the plugin turns itself off: one warning at session start, never a hook error.
+
+off='never-say-it-twice is off: it needs python3 3.9 or later.'
+
+turn_off() {
+  if [ "${1:-}" = hook ]; then
+    if [ "${2:-}" = session-start ]; then
+      printf '{"systemMessage": "%s"}\n' "$off"
+    fi
+    exit 0
+  fi
+  printf '%s\n' "$off" >&2
+  exit 1
+}
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || turn_off "$@"
+lib="$here/../lib"
+py="${NSIT_PYTHON:-python3}"
+
+command -v "$py" >/dev/null 2>&1 || turn_off "$@"
+"$py" -I -S -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1 || turn_off "$@"
+
+"$py" -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from nsit.main import main; sys.exit(main(sys.argv[1:]))' "$lib" "$@"
+status=$?
+if [ "${1:-}" = hook ]; then exit 0; fi
+exit "$status"

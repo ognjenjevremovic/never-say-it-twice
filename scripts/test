@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs the behaviour tests on Python 3.9 (/usr/bin/python3, when present) and on the newest python3.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+
+pythons=""
+if [ -x /usr/bin/python3 ]; then pythons="/usr/bin/python3"; fi
+newest=$(command -v python3 || true)
+if [ -n "$newest" ] && [ "$newest" != /usr/bin/python3 ]; then pythons="$pythons $newest"; fi
+if [ -z "$pythons" ]; then echo "scripts/test: no python3 found" >&2; exit 1; fi
+
+status=0
+for py in $pythons; do
+  echo "== $("$py" --version 2>&1) ($py)"
+  if ! "$py" -m unittest discover -s tests -t . "$@"; then status=1; fi
+done
+exit "$status"
