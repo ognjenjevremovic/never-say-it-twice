@@ -260,3 +260,31 @@ class RecurrenceTest(FailureTest):
                          {"hookEventName": "PostToolUseFailure",
                           "additionalContext": "Known: lesson r1: Run tests with pnpm test."})
         self.assertEqual(self.command_fails("cargo test", session="sess-5").out, "")
+
+
+class RepeatedFailureNoticeTest(FailureTest):
+    def start(self) -> str:
+        r = self.hook("session-start", {"session_id": "new", "hook_event_name": "SessionStart",
+                                        "source": "startup"})
+        self.assertEqual(r.code, 0, r)
+        return r.json()["hookSpecificOutput"]["additionalContext"]
+
+    NOTICE = ("`npm test` failed in 2 sessions (npm ERR! missing script: test) and no lesson explains it. "
+              "When you find how it works here, record it with nsit learn.")
+
+    def test_two_sessions_failing_without_a_lesson_are_reported_until_learned(self):
+        self.command_fails("npm test", session="s1")
+        self.assertNotIn("failed in", self.start())
+        self.command_fails("npm test", session="s1")
+        self.assertNotIn("failed in", self.start())
+        self.command_fails("npm test", session="s2")
+        self.assertIn(self.NOTICE, self.start())
+        self.nsit("learn", "Run tests with pnpm test", "--why", "npm has no test script",
+                  env={"NSIT_SESSION_ID": "s2"})
+        self.assertNotIn("failed in", self.start())
+
+    def test_at_most_three_are_reported(self):
+        for i in range(5):
+            for sid in ("s1", "s2"):
+                self.command_fails(f"tool{i} check", session=sid)
+        self.assertEqual(self.start().count("no lesson explains it"), 3)

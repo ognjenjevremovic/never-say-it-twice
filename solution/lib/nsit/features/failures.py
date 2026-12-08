@@ -143,6 +143,24 @@ def pair_fix(ctx):
     return None
 
 
+NOTICE_LIMIT = 3
+
+
+def repeated_failures(ctx):
+    """Failures seen in two or more sessions that no active lesson explains."""
+    data = ledger.load(ctx.project)
+    learned = {normalise((r.get("source") or {}).get("command") or "")
+               for r in ledger.active(data) if r.get("kind") == "lesson"}
+    repeated = [f for f in data.get("failures") or []
+                if int(f.get("count") or 0) >= 2 and len(f.get("sessions") or []) >= 2
+                and normalise(f.get("command") or "") not in learned]
+    repeated.sort(key=lambda f: (len(f.get("sessions") or []), f.get("last") or ""), reverse=True)
+    notices = [f"`{f.get('command')}` failed in {len(f.get('sessions') or [])} sessions ({f.get('signature')}) "
+               "and no lesson explains it. When you find how it works here, record it with nsit learn."
+               for f in repeated[:NOTICE_LIMIT]]
+    return {"context": "\n".join(notices)} if notices else None
+
+
 LEARNED_BY = "Claude (learned from a failed command)"
 
 
@@ -186,6 +204,7 @@ def run_learn(args, project) -> int:
 
 def register():
     command("learn", "keep a lesson: what works here, after a command that failed", configure_learn, run_learn)
+    on("SessionStart", repeated_failures, order=95)
     on("PreToolUse", stop_repeat)
     on("PostToolUseFailure", keep_failure)
     on("PostToolUse", pair_fix)
