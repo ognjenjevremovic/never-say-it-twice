@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 
-from .. import ledger, render
+from .. import ledger, render, state
 from ..persist import redact_all
 from ..cli import required_text
 from ..registry import command, rule_options
@@ -69,8 +69,9 @@ def keep(project, kind: str, args, source: dict) -> int:
 
 
 def run(args, project) -> int:
-    quote = (args.quote or "").strip()
-    source = {"type": "chat", "session": session_id(),
+    sid = session_id()
+    quote = (args.quote or "").strip() or state.load(project, sid).get("prompt") or ""
+    source = {"type": "chat", "session": sid,
               "quote": ledger.cap(quote, ledger.TEXT_LIMIT) if quote else None}
     return keep(project, "decision", args, source)
 

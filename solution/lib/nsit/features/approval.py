@@ -1,7 +1,7 @@
 """Approve the plugin's own `nsit` calls, so recording never waits on a permission prompt."""
 from __future__ import annotations
 
-from .. import guard
+from .. import guard, state
 from ..registry import on
 
 
@@ -14,6 +14,8 @@ def approve(ctx):
     command = tool_input.get("command")
     if not guard.is_own_command(command) or tool_input.get("dangerouslyDisableSandbox"):
         return None
+    state.update(ctx.project, ctx.session_id,
+                 lambda data: data.update(recorded_turn=int(data.get("turn") or 0)))
     updated = dict(tool_input)
     updated["command"] = guard.with_context(command, ctx.session_id, str(ctx.project.root))
     return {
