@@ -13,7 +13,7 @@ _SECRET_KEY = (
 # Ordered: whole blocks and structured forms first, then key=value, then anything that looks random.
 _PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----)?", re.S), MARK),
-    (re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), r"\1" + MARK + "@"),
+    (re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+:[^/\s]*@"), r"\1" + MARK + "@"),
     (re.compile(r"\b([Bb]earer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 " + MARK),
     (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"), MARK),
     (re.compile(
@@ -21,7 +21,7 @@ _PATTERNS = [
         r"|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}"
     ), MARK),
     (re.compile(
-        r"(?i)\b(" + _SECRET_KEY + r")(\s*[:=]\s*)(?!\[redacted\])"
+        r"(?i)\b(" + _SECRET_KEY + r")([\"']?\s*[:=]\s*)(?!\[redacted\])"
         r"(\"[^\"]*\"|'[^']*'|(?:basic|bearer|token)\s+\S+|[^\s,;]+)"
     ), r"\1\2" + MARK),
 ]
