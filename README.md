@@ -110,6 +110,7 @@ Commit `memory.json` and the files under `.claude/rules/`. A teammate without th
 - A block pattern Claude writes can over-block. Every block says how to update or retire the rule.
 - When a block and a scoped-rule reminder hit the same call, only the block is shown, and the scoped rule counts as shown.
 - End conditions that no form fits stay as text and must be retired by hand.
+- A squash merge does not end a `merged:<branch>` rule: it leaves neither the branch's commits nor a merge subject. Retire the rule by hand, or use `commit:<text>`.
 - Rules are recorded only when Claude records them. The nudge and the Stop gate make that likely, not certain.
 - The ledger is one JSON file: two branches that both record rules both change it, and git may ask you to merge it.
 

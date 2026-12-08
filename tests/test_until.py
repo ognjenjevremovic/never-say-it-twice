@@ -113,6 +113,62 @@ class ConditionChecks(GitProjectTest):
 
 
 
+class MadeOnTheBranchTest(ConditionChecks):
+    """A `merged:` rule made on the branch it names ends when that branch is merged, even by a
+    fast-forward with no commit after the rule (REVIEW-10 I3)."""
+
+    def rule_on_branch_with_work(self) -> tuple:
+        self.git("checkout", "-q", "-b", "feat/x")
+        tip = self.commit("feature work")
+        return self.remember("merged:feat/x"), tip
+
+    def test_fast_forward_merge_with_no_commit_after_the_rule(self):
+        rid, tip = self.rule_on_branch_with_work()
+        self.assertEqual(self.ledger()["rules"][0]["until"]["made_on"], "feat/x")
+        self.git("checkout", "-q", "main")
+        self.assertNotMet(rid)
+        self.git("merge", "-q", "--ff-only", "feat/x")
+        self.assertMet(rid, f"branch feat/x ({tip}) is merged into HEAD")
+
+    def test_no_ff_merge(self):
+        rid, tip = self.rule_on_branch_with_work()
+        self.git("checkout", "-q", "main")
+        self.commit("main moves on")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge branch 'feat/x'", "feat/x")
+        self.assertMet(rid, f"branch feat/x ({tip}) is merged into HEAD")
+
+    def test_fast_forward_then_the_branch_deleted(self):
+        rid, tip = self.rule_on_branch_with_work()
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--ff-only", "feat/x")
+        self.git("branch", "-d", "feat/x")
+        self.assertMet(rid, f"branch feat/x ({tip}) is merged into HEAD")
+
+    def test_deleted_without_a_merge_is_not_met(self):
+        rid, _tip = self.rule_on_branch_with_work()
+        self.git("checkout", "-q", "main")
+        self.git("branch", "-D", "feat/x")
+        self.assertNotMet(rid)
+
+    def test_a_rule_made_on_main_needs_commits_on_the_branch_after_it(self):
+        self.git("branch", "feat/x")
+        rid = self.remember("merged:feat/x")
+        self.assertEqual(self.ledger()["rules"][0]["until"]["made_on"], "main")
+        self.git("merge", "-q", "--ff-only", "feat/x")
+        self.assertNotMet(rid)
+        self.git("checkout", "-q", "feat/x")
+        tip = self.commit("feature work")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--ff-only", "feat/x")
+        self.assertMet(rid, f"branch feat/x ({tip}) is merged into HEAD")
+
+    def test_a_branch_with_no_work_of_its_own_is_not_merged_by_leaving_it(self):
+        self.git("checkout", "-q", "-b", "feat/x")
+        rid = self.remember("merged:feat/x")
+        self.git("checkout", "-q", "main")
+        self.assertNotMet(rid)
+
+
 class ConditionTableTest(ConditionChecks):
     """Each condition kind, met and unmet."""
 

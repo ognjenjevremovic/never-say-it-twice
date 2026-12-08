@@ -163,6 +163,14 @@ def baseline(project: Project, until: dict) -> dict:
         until["baseline"] = head.strip() if head else None
     if until.get("kind") == "tag":
         until["tags"] = [_tag_print(t) for t in _matching_tags(project, until["value"])]
+    if until.get("kind") == "merged":
+        made_on = (_git(project, "symbolic-ref", "--short", "-q", "HEAD") or "").strip() or None
+        until["made_on"] = made_on
+        if made_on == until["value"] and until.get("baseline"):
+            # Its commit is the branch's own work only when no other local branch has it yet.
+            holders = (_git(project, "for-each-ref", "--contains", "HEAD", "--format=%(refname:short)",
+                            "refs/heads") or "").split()
+            until["own_tip"] = holders == [made_on]
     return until
 
 
@@ -181,17 +189,26 @@ def _merged(repo: Repo, until: dict, start: Start):
     branch = until["value"]
     if repo.branch == branch:
         return None  # on the branch itself, its own commits and merges say nothing about it being merged
+    # Made on the branch, at a commit of its own: that commit reaching another line is the merge, even a
+    # fast-forward with nothing committed after the rule.
+    made_here = until.get("made_on") == branch and until.get("own_tip") is True and bool(start.base)
+    found_ref = False
     for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
         tip = repo.git("rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
         if not tip:
             continue
+        found_ref = True
         tip = tip.strip()
         if repo.git("merge-base", "--is-ancestor", tip, "HEAD") is None:
             continue
+        if made_here:
+            return f"branch {branch} ({tip[:7]}) is merged into HEAD"
         span = start.range(tip)
         new = repo.git("rev-list", "--count", *span) if span else None
         if new and int(new.strip() or 0) > 0:
             return f"branch {branch} ({tip[:7]}) is merged into HEAD"
+    if made_here and not found_ref and repo.git("merge-base", "--is-ancestor", start.base, "HEAD") is not None:
+        return f"branch {branch} ({start.base[:7]}) is merged into HEAD"  # merged, then deleted
     span = start.range("HEAD")
     if not span:
         return None
