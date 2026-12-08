@@ -13,6 +13,7 @@ from .. import globs, guard, ledger, patterns
 from ..persist import log_error
 from ..redact import redact
 from ..registry import on, rule_option, rule_sentence
+from . import expiry
 
 
 def _regex(value: str) -> str:
@@ -111,12 +112,6 @@ def _detects(rule: dict, command: str) -> bool:
         _search(_patterns(rule, "detect_commands"), command)
 
 
-def ended_before_block(ctx, rule: dict) -> bool:
-    """Hook point for end conditions (ISSUE-03): re-check this one rule's condition before it blocks
-    or counts a break, end it when met, and return True. Until then only `status` ends a rule."""
-    return False
-
-
 def _count_breaks(ctx, rule_ids: list, command: str) -> tuple:
     """Record a break on each detected rule, deciding again under the lock.
 
@@ -151,19 +146,21 @@ def check_bash(ctx):
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or guard.is_own_command(command):
         return None
-    rules = ledger.active(ledger.load(ctx.project))
-    denied = [r for r in rules if _blocks(r, command) and not ended_before_block(ctx, r)]
+    rules, ended = expiry.unended(ctx.project, [r for r in ledger.active(ledger.load(ctx.project))
+                                                if _blocks(r, command) or _detects(r, command)])
+    ended_notice = {"context": "\n".join(ended)} if ended else {}
+    denied = [r for r in rules if _blocks(r, command)]
     if denied:  # the command will not run, so it breaks nothing
-        return {"permission": "deny", "final": True, "reason": "\n\n".join(block_reason(r) for r in denied)}
-    detected = [r["id"] for r in rules if _detects(r, command) and not ended_before_block(ctx, r)]
+        return {**ended_notice, "permission": "deny", "final": True,
+                "reason": "\n\n".join(block_reason(r) for r in denied)}
+    detected = [r["id"] for r in rules if _detects(r, command)]
     blocking, escalated, reminded = _count_breaks(ctx, detected, command) if detected else ([], [], [])
     reasons = [block_reason(r) for r in blocking]
     reasons += [block_reason(r) + " It was broken twice, so it is now blocked." for r in escalated]
     if reasons:
-        return {"permission": "deny", "final": True, "reason": "\n\n".join(reasons)}
-    if reminded:
-        return {"context": "\n\n".join(reminder(r) for r in reminded)}
-    return None
+        return {**ended_notice, "permission": "deny", "final": True, "reason": "\n\n".join(reasons)}
+    context = ended + [reminder(r) for r in reminded]
+    return {"context": "\n\n".join(context)} if context else None
 
 
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
@@ -227,11 +224,12 @@ def check_paths(ctx):
         return None
     fold = str.casefold if case_insensitive(os.path.realpath(str(ctx.project.root))) else str
     paths = [fold(p) for p in paths]
-    denied = [r for r in ledger.active(ledger.load(ctx.project))
-              if _path_blocked(ctx, r, paths, fold) and not ended_before_block(ctx, r)]
-    if not denied:
-        return None
-    return {"permission": "deny", "final": True, "reason": "\n\n".join(block_reason(r) for r in denied)}
+    denied, ended = expiry.unended(ctx.project, [r for r in ledger.active(ledger.load(ctx.project))
+                                                 if _path_blocked(ctx, r, paths, fold)])
+    answer = {"context": "\n".join(ended)} if ended else {}
+    if denied:
+        answer.update(permission="deny", final=True, reason="\n\n".join(block_reason(r) for r in denied))
+    return answer or None
 
 
 def command_words(pattern: str) -> str:

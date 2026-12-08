@@ -12,6 +12,7 @@ import re
 
 from .. import globs, guard, ledger, render, state
 from ..registry import on
+from . import expiry
 from .scope import scope_of
 
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
@@ -50,9 +51,16 @@ def _surface_once(ctx, rules: list) -> list:
     return fresh
 
 
-def _deny(heading: str, rules: list) -> dict:
-    lines = [heading] + [render.rule_line(r) for r in rules] + [AGAIN]
-    return {"permission": "deny", "reason": "\n".join(lines)}
+def _gate(ctx, heading: str, matching: list):
+    """Deny once with the matching rules not yet surfaced. A rule whose end condition is met now is
+    ended instead, and Claude is told."""
+    rules, ended = expiry.unended(ctx.project, matching)
+    answer = {"context": "\n".join(ended)} if ended else {}
+    fresh = _surface_once(ctx, rules)
+    if fresh:
+        lines = [heading] + [render.rule_line(r) for r in fresh] + [AGAIN]
+        answer.update(permission="deny", reason="\n".join(lines))
+    return answer or None
 
 
 def command_gate(ctx):
@@ -63,10 +71,7 @@ def command_gate(ctx):
         return None
     matching = [r for r in ledger.active(ledger.load(ctx.project))
                 if any(_search(p, command) for p in scope_of(r, "commands"))]
-    fresh = _surface_once(ctx, matching)
-    if not fresh:
-        return None
-    return _deny("Project memory for this command (shown once per session):", fresh)
+    return _gate(ctx, "Project memory for this command (shown once per session):", matching)
 
 
 def _under(root: str, path: str) -> str | None:
@@ -105,10 +110,7 @@ def _folder_rules(ctx) -> list:
 def folder_gate(ctx):
     if ctx.event.get("tool_name") not in WRITE_TOOLS or not ctx.session_id:
         return None
-    fresh = _surface_once(ctx, _folder_rules(ctx))
-    if not fresh:
-        return None
-    return _deny("Project memory for this folder (shown once per session):", fresh)
+    return _gate(ctx, "Project memory for this folder (shown once per session):", _folder_rules(ctx))
 
 
 def mark_read(ctx):
