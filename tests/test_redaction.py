@@ -14,6 +14,13 @@ SECRETS = {
     "bearer": "Bear" + "er " + "abcdefghij0123456789ABCDEFGHIJ0123456789",
     "password": "pass" + "word=hunter2",
     "jwt": "ey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+    # Shapes ./check matches that once slipped past redaction's bounds (REVIEW-10 M6).
+    "long url scheme": "a" * 32 + ":" + "//admin:" + "s3cretlongscheme@db.internal",
+    "digit before the scheme": "9postgres:" + "//admin:" + "pw9digitlead@db.internal",
+    "long url user": "postgres:" + "//" + "u" * 201 + ":pwlonguser1@db.internal",
+    "long url password": "postgres:" + "//admin:" + "longpw" * 34 + "@db.internal",
+    "long key label": "-----BEGIN " + "OPENSSH ENCRYPTED " * 3 + "PRIVATE KEY-----",
+    "glued bearer": "auth" + "Bearer " + "glued0123456789abcdefGHIJ",
 }
 # The part of each secret that must never appear in a written file.
 VALUES = {
@@ -25,6 +32,12 @@ VALUES = {
     "bearer": "abcdefghij0123456789ABCDEFGHIJ0123456789",
     "password": "hunter2",
     "jwt": "dozjgNryP4J3jVmNHl0w5N",
+    "long url scheme": "s3cretlongscheme",
+    "digit before the scheme": "pw9digitlead",
+    "long url user": "pwlonguser1",
+    "long url password": "longpw" * 34,
+    "long key label": "PRIVATE KEY",
+    "glued bearer": "glued0123456789abcdefGHIJ",
 }
 
 

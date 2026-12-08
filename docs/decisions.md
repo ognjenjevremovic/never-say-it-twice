@@ -85,6 +85,8 @@ What was decided, what was weighed against it, and why. The full question-by-que
 
 ## D13. No network, no model calls, no secrets
 - Every string persisted passes one redaction function. **Redact, then cap:** capping first could cut a secret in half and keep the half.
+- **A secret said in words is a secret** (REVIEW-10 I1). After `password`, `passwd`, `pwd`, `passphrase`, `secret`, `token`, `api key`, `access key`, `private key` or `client secret`, followed by `is`, `are`, `was`, `were`, `:` or `=`, the next token is redacted. The cost: "the token is invalid" loses "invalid". Without it, "the database password is X" was kept as a rule's default quote.
+- **Redaction is a superset of `./check`'s secret scan** (REVIEW-10 M6): no length bound on a URL scheme, user or password, or a private-key label, and `Bearer` needs no word boundary. URL credentials are found from each `://`, so the scan stays linear.
 - **Patterns are validated, never redacted.** Globs and regexes for scope and enforcement are stored byte-for-byte. A pattern that redaction would change is refused with a message, because a silently rewritten pattern leaves a rule that looks scoped or enforced but is not.
 - `.env` files are never read. Error text is cut to one line before it is redacted.
 - The repository holds no secret-shaped literal: tests build sample tokens from parts at runtime.

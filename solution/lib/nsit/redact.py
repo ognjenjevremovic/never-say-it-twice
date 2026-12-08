@@ -13,8 +13,8 @@ _SECRET_WORD = (
 )
 _SECRET_KEY = _SECRET_WORD + r"|(?<![\w.-])auth(?:orization)?"
 
-_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END [A-Z ]{0,40}PRIVATE KEY-----")
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
 
 
 def _redact_private_keys(text: str) -> str:
@@ -36,7 +36,7 @@ def _redact_private_keys(text: str) -> str:
 _PATTERNS = [
     (re.compile(r"(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,30}://)[^/\s:@]{0,200}:\S{0,200}@(?=[^\s@]{0,200}(?:[/\s]|$))"),
      r"\1" + MARK + "@"),
-    (re.compile(r"\b([Bb]earer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 " + MARK),
+    (re.compile(r"([Bb]earer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 " + MARK),
     (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"), MARK),
     (re.compile(
         r"sk-(?:ant-)?[A-Za-z0-9_-]{20,}|(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}"
@@ -111,6 +111,29 @@ def _redact_random(match) -> str:
     return "/".join(MARK if _random_segment(s) else s for s in segments)
 
 
+_SCHEME_CHAR = re.compile(r"[a-zA-Z0-9+.-]")
+_USERINFO = re.compile(r"[^/\s:@]+:[^/\s@]+@")
+
+
+def _redact_url_credentials(text: str) -> str:
+    """Any `scheme://user:password@` the patterns above left, however long its parts. Found from each
+    `://`, so the scan stays linear: a superset of what ./check matches."""
+    out, pos = [], 0
+    for sep in re.finditer(r"://", text):
+        start = sep.start()
+        i = start
+        while i > 0 and _SCHEME_CHAR.match(text[i - 1]):
+            i -= 1
+        if not re.search(r"[a-zA-Z]", text[i:start]) or sep.end() < pos:
+            continue
+        info = _USERINFO.match(text, sep.end())
+        if info:
+            out.append(text[pos:sep.end()] + MARK + "@")
+            pos = info.end()
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def redact(text: str) -> str:
     """Replace anything that looks like a secret with `[redacted]`."""
     if not text:
@@ -120,4 +143,5 @@ def redact(text: str) -> str:
         text = pattern.sub(replacement, text)
     text = _KEY_VALUE.sub(_redact_value, text)
     text = _SAID_VALUE.sub(_redact_value, text)
-    return _CANDIDATE.sub(_redact_random, text)
+    text = _CANDIDATE.sub(_redact_random, text)
+    return _redact_url_credentials(text)
