@@ -129,15 +129,17 @@ def _step_ok(label: str):
 
 
 class Player:
-    def __init__(self, scenario: Scenario, model: Optional[str], timeout: int, log=sys.stderr):
+    def __init__(self, scenario: Scenario, model: Optional[str], timeout: int, log=None):
         self.scenario = scenario
         self.model = model
         self.timeout = timeout
         self.log = log
         self.run: Optional[Run] = None
+        self.rows: List[Row] = []  # the rows so far, kept when a later step raises
+        self.at = "setup"  # the step being played, for a crash row's When
 
     def say(self, text: str) -> None:
-        print(f"[{self.scenario.name}] {text}", file=self.log, flush=True)
+        print(f"[{self.scenario.name}] {text}", file=self.log or sys.stderr, flush=True)
 
     def play(self, root: Path, today: str) -> List[Row]:
         project = setup_project(root)
@@ -147,14 +149,15 @@ class Player:
         settings = write_settings(logs, instructions)
         run = self.run = Run(project, today)
         checks = implicit_checks(self.scenario) + list(self.scenario.checks)
-        rows: List[Row] = []
         for step in self.scenario.steps:
+            self.at = step.label
             self.do(step, run, logs, settings)
             run.instructions = load_instructions(
                 instructions, {t.session_id: label for label, t in run.sessions.items() if t.session_id})
-            rows += evaluate(run, [c for c in checks if c.after == step.label], step.label)
-        rows += evaluate(run, [c for c in checks if c.after is None], "end")
-        return rows
+            self.rows += evaluate(run, [c for c in checks if c.after == step.label], step.label)
+        self.at = "end"
+        self.rows += evaluate(run, [c for c in checks if c.after is None], "end")
+        return self.rows
 
     def do(self, step: Step, run: Run, logs: Path, settings: Path) -> None:
         if isinstance(step, Claude):

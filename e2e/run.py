@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 
 from nsit_e2e import play, report
@@ -59,12 +60,16 @@ def run_one(scenario: play.Scenario, args) -> bool:
     player = play.Player(scenario, args.model, args.timeout)
     try:
         rows = player.play(root, started.strftime("%Y-%m-%d"))
+    except Exception as exc:  # one scenario's crash is its own failure, never the end of the batch
+        traceback.print_exc(file=sys.stderr)
+        rows = player.rows + [report.Row(player.at, "scenario ran to the end", False,
+                                         f"{type(exc).__name__}: {exc}")]
     finally:
         if not args.keep:
             shutil.rmtree(str(root), ignore_errors=True)
     passed = sum(r.passed for r in rows)
     sessions = "; ".join(f"{label} {'ok' if t.finished else 'NOT finished'} {t.seconds:.0f}s ${t.cost_usd:.2f}"
-                         for label, t in player.run.sessions.items()) or "none"
+                         for label, t in (player.run.sessions if player.run else {}).items()) or "none"
     head = (f"## {scenario.title} ({scenario.name}), {started.strftime('%Y-%m-%dT%H:%M:%SZ')}\n\n"
             f"- Result: {passed}/{len(rows)} assertions passed\n"
             f"- Model: {args.model or 'Claude Code default'}; {version(['claude', '--version'])}\n"

@@ -7,8 +7,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import importlib.util
+import io
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from tests.support import REPO
 
@@ -17,6 +21,9 @@ from nsit_e2e import play, report  # noqa: E402
 from nsit_e2e.scenarios import SCENARIOS  # noqa: E402
 
 RUN_PY = REPO / "e2e" / "run.py"
+_spec = importlib.util.spec_from_file_location("e2e_run", str(RUN_PY))
+e2e_run = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(e2e_run)
 ISSUE_JOBS = ["Remember", "Ends by itself", "Stale instruction", "Only where it belongs",
               "Learn from failure", "Clean", "Blocked when broken", "Long run"]
 
@@ -188,6 +195,45 @@ class CliTest(TempDirTest):
                                 capture_output=True, text=True).stdout.strip()
         self.assertEqual(branch, "main")
         self.assertTrue((root / "project" / "src" / "api" / "orders.mjs").is_file())
+
+
+class ScenarioCrashTest(TempDirTest):
+    """An exception inside one scenario is that scenario's failure; the batch goes on."""
+
+    def test_a_crashing_scenario_is_a_fail_row_and_the_next_scenario_still_runs(self):
+        boom = play.Scenario("boom", "Boom", [play.Shell("first", "true"), play.Shell("explode", "true")])
+        fine = play.Scenario("fine", "Fine", [play.Shell("ok", "true")])
+        real_do = play.Player.do
+
+        def do(player, step, *rest):
+            if step.label == "explode":
+                raise AttributeError("'str' object has no attribute 'get'")
+            return real_do(player, step, *rest)
+
+        out, err = io.StringIO(), io.StringIO()
+        results = self.tmp / "results"
+        with mock.patch.dict(e2e_run.BY_NAME, {"boom": boom, "fine": fine}, clear=True), \
+                mock.patch.object(play.Player, "do", do), redirect_stdout(out), redirect_stderr(err):
+            code = e2e_run.main(["boom", "fine", "--results-dir", str(results), "--tmp-root", str(self.tmp)])
+        self.assertEqual(code, 1)
+        boom_report = (results / f"{play.utc_now():%Y-%m-%d}-boom.md").read_text()
+        self.assertIn("| PASS | exit 0", boom_report)
+        self.assertRegex(boom_report, r"\| explode \| scenario ran to the end \| FAIL \| "
+                                      r"AttributeError: 'str' object has no attribute 'get'")
+        fine_report = (results / f"{play.utc_now():%Y-%m-%d}-fine.md").read_text()
+        self.assertIn("1/1 assertions passed", fine_report)
+        self.assertIn("Traceback", err.getvalue())
+
+    def test_a_scenario_that_fails_before_any_step_is_still_reported(self):
+        lone = play.Scenario("lone", "Lone", [play.Shell("ok", "true")])
+        out = io.StringIO()
+        with mock.patch.dict(e2e_run.BY_NAME, {"lone": lone}, clear=True), \
+                mock.patch.object(play, "setup_project", side_effect=OSError("no git")), \
+                redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = e2e_run.main(["lone", "--results-dir", str(self.tmp / "r"), "--tmp-root", str(self.tmp)])
+        self.assertEqual(code, 1)
+        self.assertIn("| setup | scenario ran to the end | FAIL | OSError: no git |", out.getvalue())
+        self.assertIn("Sessions: none", out.getvalue())
 
 
 if __name__ == "__main__":
