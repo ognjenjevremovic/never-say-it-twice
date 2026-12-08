@@ -1,0 +1,81 @@
+"""Learn from failed Bash commands: keep them, pair them with the fix, and count them across sessions."""
+from __future__ import annotations
+
+import re
+
+from .. import ledger, persist, state
+from ..registry import on
+from ..related import is_plugin_call
+
+COMMAND_LIMIT = 200
+SIGNATURE_LIMIT = 160
+PENDING_LIMIT = 10
+SESSIONS_LIMIT = 10
+LEDGER_LIMIT = 50
+_EXIT_LINE = re.compile(r"^Exit code -?\d+$")
+
+
+def clip(text: str, limit: int) -> str:
+    """Redact first, then cap, so a cap never cuts a secret in half."""
+    return ledger.cap(state.excerpt(text), limit)
+
+
+def signature(error: str) -> str:
+    """The first non-empty line after `Exit code N`, or the first line when there is no such line."""
+    lines = [line.strip() for line in str(error).splitlines()]
+    exit_at = next((i for i, line in enumerate(lines) if _EXIT_LINE.match(line)), None)
+    candidates = lines[exit_at + 1:] if exit_at is not None else lines
+    first = next((line for line in candidates if line), None)
+    if first is None:
+        first = next((line for line in lines if line), "")
+    return clip(first, SIGNATURE_LIMIT)
+
+
+def bash_command(ctx) -> str | None:
+    if ctx.event.get("tool_name") != "Bash":
+        return None
+    tool_input = ctx.event.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str) or not command.strip() or is_plugin_call(command):
+        return None
+    return command
+
+
+def keep_failure(ctx):
+    command = bash_command(ctx)
+    if command is None or ctx.event.get("is_interrupt") is True:
+        return None
+    entry = {"command": clip(command, COMMAND_LIMIT), "signature": signature(ctx.event.get("error") or ""),
+             "at": persist.utc_now()}
+
+    def change(data):
+        pending = [p for p in data.get("pending_failures") or []
+                   if (p.get("command"), p.get("signature")) != (entry["command"], entry["signature"])]
+        data["pending_failures"] = (pending + [entry])[-PENDING_LIMIT:]
+
+    state.update(ctx.project, ctx.session_id, change)
+    count_failure(ctx.project, ctx.session_id, entry)
+    return None
+
+
+def count_failure(project, session_id, entry: dict) -> None:
+    with ledger.transaction(project) as data:
+        failures = data["failures"]
+        key = (entry["command"], entry["signature"])
+        found = next((f for f in failures if (f.get("command"), f.get("signature")) == key), None)
+        if found is None:
+            found = {"command": entry["command"], "signature": entry["signature"], "count": 0, "sessions": []}
+        else:
+            failures.remove(found)
+        found["count"] = int(found.get("count") or 0) + 1
+        sessions = [s for s in found.get("sessions") or [] if s != session_id]
+        if session_id:
+            sessions.append(session_id)
+        found["sessions"] = sessions[-SESSIONS_LIMIT:]
+        found["last"] = entry["at"]
+        failures.append(found)
+        del failures[:-LEDGER_LIMIT]
+
+
+def register():
+    on("PostToolUseFailure", keep_failure)
