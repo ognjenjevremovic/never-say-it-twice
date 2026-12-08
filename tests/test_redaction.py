@@ -275,3 +275,47 @@ class SaidInWordsKeepsProseTest(ProjectTest):
         r = self.nsit("remember", "Refresh the session", "--why", "x", "--when-prompt", "token is expired")
         self.assertEqual(r.code, 0, r)
         self.assertEqual(self.ledger()["rules"][0]["scope"]["prompts"], ["token is expired"])
+
+
+class OtherWordingsTest(ProjectTest):
+    """More ways to say a password in words (REVIEW-11 N4), with the same credential test as N3."""
+
+    FORMS = [
+        "use password {v} for deploys",
+        "the password for staging {v} works",
+        "password -> {v}",
+        "the token => {v}",
+        "the password, {v}, is old",
+        "login with {v} as the password",
+        "tokens were Ab9{n}x, {v}",
+        "secrets are {v} and Zq7{n}y",
+    ]
+    KEPT = [
+        "the password for staging is rotated weekly",
+        "Log in with SSO as the password manager suggests",
+        "Rotate the token, then restart the worker",
+        "Tokens were revoked, then reissued",
+        "SyntaxError: Unexpected token '=' in config.js",
+        "Parse error: unexpected token \"{\" at line 3",
+    ]
+
+    def test_each_form_never_reaches_a_written_file(self):
+        for n, form in enumerate(self.FORMS):
+            value = f"Wd{n}k" + "Pq7r"
+            with self.subTest(form):
+                prompt = "From now on: " + form.format(v=value, n=n)
+                self.hook("user-prompt-submit", {"session_id": f"s{n}", "prompt": prompt})
+                r = self.nsit("remember", f"Rule {n} for deploys", "--why", "reason not given", "--force-new",
+                              env={"NSIT_SESSION_ID": f"s{n}"})
+                self.assertEqual(r.code, 0, r)
+                extra = f"Ab9{n}x" if "Ab9" in form else f"Zq7{n}y" if "Zq7" in form else value
+                for path in self.written_files():
+                    text = path.read_text(encoding="utf-8")
+                    self.assertNotIn(value, text, path)
+                    self.assertNotIn(extra, text, path)
+
+    def test_prose_in_the_same_shapes_is_kept(self):
+        for text in self.KEPT:
+            with self.subTest(text):
+                self.nsit("remember", text, "--why", "x", "--force-new")
+                self.assertEqual(self.ledger()["rules"][-1]["text"], text)

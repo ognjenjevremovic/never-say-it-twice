@@ -57,12 +57,19 @@ _VALUE = (
     r"|(?:(?:basic|bearer|token)[^\S\n]+)?[^\s\"',;][^\s,;]*)"
 )
 # `key: value` / `key=value` where the key names a secret.
-_KEY_VALUE = re.compile(r"(?i)(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)" + _VALUE)
+_KEY_VALUE = re.compile(r"(?i)(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=](?!>)[^\S\n]*)" + _VALUE)
 # The same said in words ("the password is …", "the api key: …"): only a value that looks like a
 # credential goes, so "the token is valid" stays prose.
 _SAID_VALUE = re.compile(
-    r"(?i)(" + _SPOKEN_KEY + r")([^\S\n]+(?:is|are|was|were)[^\S\n]+|[^\S\n]*[:=][^\S\n]*)"
+    r"(?i)(" + _SPOKEN_KEY + r")("
+    r"(?:[^\S\n]+(?:for|of|on|in)[^\S\n]+[\w.-]+)?"  # "the password for staging …"
+    r"(?:[^\S\n]+(?:is|are|was|were)[^\S\n]+|[^\S\n]*(?:->|=>|[:=,])[^\S\n]*|[^\S\n]+))"
     r"(\"[^\"\n]*\"?|'[^'\n]*'?|[^\s,;\"']+)"
+    r"((?:[^\S\n]*(?:,|[^\S\n]and)[^\S\n]*(?:and[^\S\n]+)?[^\s,;\"']+)*)"  # "…, X and Y"
+)
+# "log in with X as the password"
+_SAID_BEFORE = re.compile(
+    r"(?i)(?<!\S)([^\s,;\"']+)([^\S\n]+as[^\S\n]+(?:(?:the|my|our|your|a)[^\S\n]+)?" + _SPOKEN_KEY + r")"
 )
 _TRAILING = ".,;:!?)"
 
@@ -79,12 +86,29 @@ def _credential(value: str) -> bool:
     return len(value) >= 12 and mixed or "-" in value and len(value) >= 20
 
 
-def _redact_said(m) -> str:
-    value = m.group(3)
+def _redacted_value(value: str):
+    """`[redacted]` plus the sentence's own trailing punctuation, or None when it is no credential."""
     core = value if value[:1] in "\"'" else value.rstrip(_TRAILING)
-    if not _credential(core):
+    return MARK + value[len(core):] if _credential(core) else None
+
+
+def _redact_said(m) -> str:
+    if m.group(2).isspace() or not re.search(r"[:=,>]|\b(?:is|are|was|were)\b", m.group(2), re.I):
+        # Only a space before it ("use password X", "unexpected token '='"): a credential must look
+        # like one, unquoted, with a letter and a digit.
+        core = m.group(3).rstrip(_TRAILING)
+        if not re.fullmatch(r"(?=[^\"']*[A-Za-z])(?=[^\"']*[0-9])[^\"']{6,}", core):
+            return m.group(0)
+    first = _redacted_value(m.group(3))
+    if first is None:
         return m.group(0)
-    return f"{m.group(1)}{m.group(2)}{MARK}{value[len(core):]}"
+    rest = re.sub(r"[^\s,;\"']+", lambda v: _redacted_value(v.group(0)) or v.group(0), m.group(4))
+    return f"{m.group(1)}{m.group(2)}{first}{rest}"
+
+
+def _redact_said_before(m) -> str:
+    value = _redacted_value(m.group(1))
+    return m.group(0) if value is None else value + m.group(2)
 
 
 def _redact_value(m) -> str:
@@ -172,5 +196,6 @@ def redact(text: str) -> str:
         text = pattern.sub(replacement, text)
     text = _KEY_VALUE.sub(_redact_value, text)
     text = _SAID_VALUE.sub(_redact_said, text)
+    text = _SAID_BEFORE.sub(_redact_said_before, text)
     text = _CANDIDATE.sub(_redact_random, text)
     return _redact_url_credentials(text)
