@@ -88,7 +88,12 @@ def expire(ctx):
     return {"context": "\n".join(notices)} if notices else None
 
 
+PROTOCOL = ("A rule that holds for a while takes --until '<condition>' (merged:<branch>, tag:<glob>, "
+            "date:YYYY-MM-DD, more in nsit help) and ends by itself; nsit update <id> changes a rule.")
+
+
 def register():
+    on("SessionStart", lambda ctx: {"context": PROTOCOL}, order=92)
     on("SessionStart", expire, order=5)
     on("UserPromptSubmit", expire, order=5)
     rule_option("--until", "end the rule by itself: merged:<branch>, tag:<glob>, version:>=x.y.z, "

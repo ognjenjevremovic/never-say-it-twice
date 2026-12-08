@@ -269,3 +269,9 @@ class EndingTest(GitProjectTest):
         self.assertFalse(self.rule_file.exists())
         self.assertEqual(self.ledger()["rules"][0]["status"], "ended")
 
+
+class ProtocolTest(ProjectTest):
+    def test_session_start_names_until_and_update(self):
+        context = self.hook("session-start", {"source": "startup"}).json()["hookSpecificOutput"]["additionalContext"]
+        for needle in ("--until '", "merged:<branch>", "date:YYYY-MM-DD", "nsit update <id>"):
+            self.assertIn(needle, context)
