@@ -116,3 +116,30 @@ class FolderGateTest(ProjectTest):
                          (None, None))
         self.assertEqual(decision(self.tool("pre-tool-use", "Write", file_path=str(self.root / "src/api/a.ts"),
                                             content="x"))[0], "deny")
+
+
+class PromptScopeTest(ProjectTest):
+    def setUp(self):
+        super().setUp()
+        r = self.nsit("remember", "Bump the changelog", "--why", "users read it",
+                      "--when-prompt", "release,ship it")
+        self.assertEqual(r.code, 0, r)
+
+    def prompt(self, text, session="sess-1"):
+        r = self.hook("user-prompt-submit", {"session_id": session, "prompt": text,
+                                             "hook_event_name": "UserPromptSubmit"})
+        self.assertEqual(r.code, 0, r)
+        return r.json()["hookSpecificOutput"].get("additionalContext") if r.out.strip() else None
+
+    def test_matching_prompt_gets_the_rule_once_per_session(self):
+        context = self.prompt("Please prepare the Release notes")
+        lines = context.splitlines()
+        self.assertEqual(lines[0], "Project memory for this kind of task:")
+        self.assertTrue(lines[1].startswith("- Bump the changelog. Why: users read it."))
+        self.assertIsNone(self.prompt("now do the release"))
+        self.assertIsNotNone(self.prompt("Let's   SHIP\tIT today", session="sess-2"))
+
+    def test_other_prompts_never_get_it(self):
+        for text in ("fix the releases page", "prerelease checks", "shipit is a tool", "refactor auth"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.prompt(text))

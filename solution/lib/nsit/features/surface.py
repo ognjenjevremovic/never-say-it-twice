@@ -98,7 +98,26 @@ def mark_read(ctx):
     return None
 
 
+def _mentions(prompt: str, phrase: str) -> bool:
+    words = r"\s+".join(re.escape(w) for w in phrase.split())
+    return bool(words) and re.search(rf"(?<!\w){words}(?!\w)", prompt, re.IGNORECASE) is not None
+
+
+def prompt_rules(ctx):
+    prompt = ctx.event.get("prompt")
+    if not isinstance(prompt, str) or not ctx.session_id:
+        return None
+    matching = [r for r in ledger.active(ledger.load(ctx.project))
+                if any(_mentions(prompt, p) for p in scope_of(r, "prompts"))]
+    fresh = _surface_once(ctx, matching)
+    if not fresh:
+        return None
+    return {"context": "\n".join(["Project memory for this kind of task:"]
+                                  + [render.rule_line(r) for r in fresh])}
+
+
 def register():
+    on("UserPromptSubmit", prompt_rules)
     on("PreToolUse", command_gate)
     on("PreToolUse", folder_gate)
     on("PostToolUse", mark_read)
