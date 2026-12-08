@@ -69,24 +69,37 @@ def command_gate(ctx):
     return _deny("Project memory for this command (shown once per session):", fresh)
 
 
-def project_path(project, file_path) -> str | None:
-    """`file_path` relative to the project root, symlinks resolved; None when it is outside."""
-    if not isinstance(file_path, str) or not file_path:
-        return None
-    root = os.path.realpath(project.root)
-    path = os.path.realpath(os.path.join(root, file_path))
-    if os.path.commonpath([root, path]) != root or path == root:
+def _under(root: str, path: str) -> str | None:
+    if path == root or os.path.commonpath([root, path]) != root:
         return None
     return os.path.relpath(path, root).replace(os.sep, "/")
 
 
+def project_paths(project, file_path) -> list:
+    """`file_path` relative to the project root, as written and with its links resolved.
+
+    Empty when it resolves outside the project. Claude Code's loader sees the path as written, and the
+    resolved path names the same file, so a folder rule on either one applies.
+    """
+    if not isinstance(file_path, str) or not file_path:
+        return []
+    real_root = os.path.realpath(project.root)
+    resolved = _under(real_root, os.path.realpath(os.path.join(real_root, file_path)))
+    if resolved is None:
+        return []
+    found = [resolved]
+    for root in (os.path.abspath(project.root), real_root):
+        written = _under(root, os.path.normpath(os.path.join(root, file_path)))
+        if written and written not in found:
+            found.append(written)
+    return found
+
+
 def _folder_rules(ctx) -> list:
     tool_input = ctx.event.get("tool_input") or {}
-    rel = project_path(ctx.project, tool_input.get("file_path") or tool_input.get("notebook_path"))
-    if rel is None:
-        return []
-    return [r for r in ledger.active(ledger.load(ctx.project))
-            if _in_folders(rel, scope_of(r, "paths"))]
+    rels = project_paths(ctx.project, tool_input.get("file_path") or tool_input.get("notebook_path"))
+    return [r for r in ledger.active(ledger.load(ctx.project)) if rels
+            and any(_in_folders(rel, scope_of(r, "paths")) for rel in rels)]
 
 
 def folder_gate(ctx):

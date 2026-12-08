@@ -206,3 +206,41 @@ class ParallelSurfaceTest(ProjectTest):
             state = json.loads((self.state_dir / "sessions" / f"{session}.json").read_text())
             self.assertEqual(sorted(state["surfaced"]), sorted(f"r{i}" for i in range(1, 13)))
             self.assertEqual(denies, 12)
+
+
+class SymlinkFolderGateTest(ProjectTest):
+    def write(self, file_path, session, env=None):
+        event = {"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Write",
+                 "tool_input": {"file_path": str(file_path), "content": "x"}}
+        return decision(self.hook("pre-tool-use", event, env=env))[0]
+
+    def link_api(self):
+        (self.root / "lib" / "api").mkdir(parents=True)
+        (self.root / "src").mkdir()
+        (self.root / "src" / "api").symlink_to(self.root / "lib" / "api", target_is_directory=True)
+
+    def test_a_folder_reached_through_a_symlink_inside_the_project_is_gated_by_its_own_name(self):
+        self.link_api()
+        self.nsit("remember", "Validate bodies", "--why", "junk", "--paths", "src/api/**")
+        self.assertEqual(self.write(self.root / "src" / "api" / "new.ts", "s1"), "deny")
+
+    def test_the_resolved_folder_is_gated_too(self):
+        self.link_api()
+        self.nsit("remember", "Keep lib pure", "--why", "shared", "--paths", "lib/api/**")
+        self.assertEqual(self.write(self.root / "src" / "api" / "new.ts", "s1"), "deny")
+
+    def test_a_link_that_resolves_outside_the_project_is_ignored(self):
+        outside = self.tmp / "elsewhere"
+        outside.mkdir()
+        (self.root / "src").mkdir()
+        (self.root / "src" / "ext").symlink_to(outside, target_is_directory=True)
+        self.nsit("remember", "Vendor code", "--why", "x", "--paths", "src/ext/**")
+        self.assertIsNone(self.write(self.root / "src" / "ext" / "a.ts", "s1"))
+
+    def test_a_project_root_reached_through_a_symlink_still_matches(self):
+        alias = self.tmp / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.nsit("remember", "Validate bodies", "--why", "junk", "--paths", "src/api/**")
+        self.assertEqual(self.write(alias / "src" / "api" / "a.ts", "s1"), "deny")
+        self.assertEqual(self.write(self.root / "src" / "api" / "a.ts", "s2",
+                                    env={"CLAUDE_PROJECT_DIR": str(alias)}), "deny")
