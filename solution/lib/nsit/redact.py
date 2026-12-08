@@ -86,28 +86,46 @@ def _credential(value: str) -> bool:
     return len(value) >= 12 and mixed or "-" in value and len(value) >= 20
 
 
-def _redacted_value(value: str):
-    """`[redacted]` plus the sentence's own trailing punctuation, or None when it is no credential."""
+# After an explicit "is", ":" or "=", only these words are prose; anything else is taken as the secret,
+# so "the password is swordfish" goes and "the token is valid" stays (REVIEW-12 P1).
+_PROSE = frozenset("""
+valid invalid expired required missing wrong correct set unset stored hashed encrypted rotated revoked
+empty blank safe same different changed ok fine out in on the a an not being used needed shared public
+private case-sensitive that this it null none rotate injected short-lived long-lived unique optional
+never always only still also now
+""".split())
+# Joining words a list of values never holds: "tokens were revoked, then reissued".
+_JOINERS = frozenset("then so but or and which because since while when".split())
+_EXPLICIT = re.compile(r"\b(?:is|are|was|were)\b|[:=]|->", re.IGNORECASE)
+
+
+def _said_value(value: str, explicit: bool, words=_PROSE):
+    """`[redacted]` plus the sentence's trailing punctuation, or None to keep the value."""
     core = value if value[:1] in "\"'" else value.rstrip(_TRAILING)
-    return MARK + value[len(core):] if _credential(core) else None
+    if not core or core == MARK:
+        return None
+    keep = core.lower() in words if explicit and core[:1] not in "\"'" else not _credential(core)
+    return None if keep else MARK + value[len(core):]
 
 
 def _redact_said(m) -> str:
-    if m.group(2).isspace() or not re.search(r"[:=,>]|\b(?:is|are|was|were)\b", m.group(2), re.I):
+    explicit = bool(_EXPLICIT.search(m.group(2)))
+    if m.group(2).isspace() or not (explicit or "," in m.group(2)):
         # Only a space before it ("use password X", "unexpected token '='"): a credential must look
         # like one, unquoted, with a letter and a digit.
         core = m.group(3).rstrip(_TRAILING)
         if not re.fullmatch(r"(?=[^\"']*[A-Za-z])(?=[^\"']*[0-9])[^\"']{6,}", core):
             return m.group(0)
-    first = _redacted_value(m.group(3))
+    first = _said_value(m.group(3), explicit)
     if first is None:
         return m.group(0)
-    rest = re.sub(r"[^\s,;\"']+", lambda v: _redacted_value(v.group(0)) or v.group(0), m.group(4))
+    rest = re.sub(r"[^\s,;\"']+", lambda v: _said_value(v.group(0), explicit, _PROSE | _JOINERS) or v.group(0),
+                  m.group(4))
     return f"{m.group(1)}{m.group(2)}{first}{rest}"
 
 
 def _redact_said_before(m) -> str:
-    value = _redacted_value(m.group(1))
+    value = _said_value(m.group(1), False)
     return m.group(0) if value is None else value + m.group(2)
 
 
