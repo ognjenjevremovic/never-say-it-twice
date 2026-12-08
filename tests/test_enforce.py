@@ -327,3 +327,16 @@ class SecretShapedPatternTest(EnforceTest):
         self.assertEqual(self.ledger()["rules"][0]["enforce"]["block_commands"], [r"\btoken="])
         self.assertEqual(self.pre_bash("curl x?token=abc")["permissionDecision"], "deny")
 
+
+class BlockAndScopeTest(EnforceTest):
+    def test_a_blocked_write_into_a_scoped_folder_gets_only_the_block_message(self):
+        self.remember("Leave checkout alone", "--why", "the redesign rewrites it",
+                      "--paths", "src/checkout/**", "--block-paths", "src/checkout/**")
+        for session in ("sess-1", "sess-1", "sess-2"):
+            event = {"session_id": session, "tool_name": "Write",
+                     "tool_input": {"file_path": str(self.root / "src/checkout/new.ts"), "content": "x"}}
+            out = self.hook("pre-tool-use", event).json()["hookSpecificOutput"]
+            self.assertEqual(out["permissionDecision"], "deny")
+            self.assertTrue(out["permissionDecisionReason"].startswith(
+                "Blocked by project memory rule r1: Leave checkout alone."), out["permissionDecisionReason"])
+            self.assertNotIn("shown once per session", out["permissionDecisionReason"])

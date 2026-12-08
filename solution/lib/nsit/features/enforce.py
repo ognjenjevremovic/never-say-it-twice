@@ -154,13 +154,13 @@ def check_bash(ctx):
     rules = ledger.active(ledger.load(ctx.project))
     denied = [r for r in rules if _blocks(r, command) and not ended_before_block(ctx, r)]
     if denied:  # the command will not run, so it breaks nothing
-        return {"permission": "deny", "reason": "\n\n".join(block_reason(r) for r in denied)}
+        return {"permission": "deny", "final": True, "reason": "\n\n".join(block_reason(r) for r in denied)}
     detected = [r["id"] for r in rules if _detects(r, command) and not ended_before_block(ctx, r)]
     blocking, escalated, reminded = _count_breaks(ctx, detected, command) if detected else ([], [], [])
     reasons = [block_reason(r) for r in blocking]
     reasons += [block_reason(r) + " It was broken twice, so it is now blocked." for r in escalated]
     if reasons:
-        return {"permission": "deny", "reason": "\n\n".join(reasons)}
+        return {"permission": "deny", "final": True, "reason": "\n\n".join(reasons)}
     if reminded:
         return {"context": "\n\n".join(reminder(r) for r in reminded)}
     return None
@@ -231,7 +231,7 @@ def check_paths(ctx):
               if _path_blocked(ctx, r, paths, fold) and not ended_before_block(ctx, r)]
     if not denied:
         return None
-    return {"permission": "deny", "reason": "\n\n".join(block_reason(r) for r in denied)}
+    return {"permission": "deny", "final": True, "reason": "\n\n".join(block_reason(r) for r in denied)}
 
 
 def command_words(pattern: str) -> str:

@@ -25,7 +25,8 @@ def merge(name: str, parts: list) -> dict | None:
     """Merge handler contributions.
 
     A contribution may hold: "context" (additionalContext), "system_message", and for
-    PreToolUse "permission" ("allow" or "deny") with "reason" and "updated_input";
+    PreToolUse "permission" ("allow" or "deny") with "reason" and "updated_input", and "final"
+    on a deny that must stand alone (a block: other denies' reasons are dropped);
     for Stop "block" (a reason).
     """
     parts = [p for p in parts if p]
@@ -38,7 +39,7 @@ def merge(name: str, parts: list) -> dict | None:
     if name == "PreToolUse":
         denies = [p for p in parts if p.get("permission") == "deny"]
         allows = [p for p in parts if p.get("permission") == "allow"]
-        chosen = denies or allows
+        chosen = [p for p in denies if p.get("final")] or denies or allows
         if chosen:
             specific["permissionDecision"] = "deny" if denies else "allow"
             reasons = [p["reason"] for p in chosen if p.get("reason")]
