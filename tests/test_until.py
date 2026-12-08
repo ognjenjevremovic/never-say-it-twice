@@ -370,3 +370,40 @@ class BadPathTest(GitProjectTest):
         log = (self.state_dir / "errors.log").read_text()
         self.assertIn("r1", log)
         self.assertIn("File name too long", log)
+
+
+class MissingBaselineTest(ConditionChecks):
+    """A baseline commit that is gone (history rewritten, shallow clone): measure from the creation time."""
+
+    def forget_baselines(self):
+        data = self.ledger()
+        for rule in data["rules"]:
+            rule["until"]["baseline"] = "deadbeef0000"
+        self.ledger_path.write_text(json.dumps(data))
+
+    def test_merged_and_commit_fall_back_to_the_creation_time_and_say_so(self):
+        merged = self.remember("merged:redesign")
+        commit = self.remember("commit:ship it")
+        self.forget_baselines()
+        line = self.result(merged)
+        self.assertTrue(line.endswith(": not met; baseline commit deadbeef0000 not found, measured from "
+                                      + self.ledger()["rules"][0]["created"]), line)
+        self.git("checkout", "-q", "-b", "redesign")
+        tip = self.commit("redesign work")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--ff-only", "redesign")
+        sha = self.commit("Ship it")
+        self.assertMet(merged, f"branch redesign ({tip}) is merged into HEAD); baseline commit deadbeef0000 "
+                               "not found, measured from ")
+        self.assertMet(commit, f'commit {sha} mentions "ship it"); baseline commit deadbeef0000 not found')
+
+    def test_the_merge_subject_path_falls_back_too(self):
+        rid = self.remember("merged:redesign")
+        self.forget_baselines()
+        self.git("checkout", "-q", "-b", "redesign")
+        self.commit("redesign work")
+        self.git("checkout", "-q", "main")
+        self.commit("main work")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge branch 'redesign'", "redesign")
+        self.git("branch", "-D", "redesign")
+        self.assertMet(rid, "names branch redesign")

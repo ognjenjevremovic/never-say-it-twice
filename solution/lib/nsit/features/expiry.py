@@ -32,14 +32,14 @@ def with_conditions(data: dict) -> list:
 
 def condition_report(project) -> list:
     """One line per active rule with an end condition: `<id> <text>: met (<evidence>)` or `: not met`."""
-    lines = []
+    lines, repo = [], conditions.Repo(project)
     for rule in with_conditions(ledger.load(project)):
         until = rule["until"]
         if until.get("kind") == "manual":
             result = "manual, end it with nsit retire"
         else:
-            evidence = conditions.check(project, rule)
-            result = f"met ({evidence})" if evidence else "not met"
+            evidence, note = conditions.evaluate(project, rule, repo)
+            result = (f"met ({evidence})" if evidence else "not met") + (f"; {note}" if note else "")
         lines.append(f"{rule['id']} {until.get('text')}: {result}")
     return lines
 
@@ -59,8 +59,9 @@ def notice(rule: dict, reason: str) -> str:
 
 def end_met(project, rules: list) -> list:
     """End every given rule whose condition is met (the transaction re-renders). Returns the notices."""
+    repo = conditions.Repo(project)
     met = [(rule["id"], evidence) for rule in rules
-           for evidence in [conditions.check(project, rule)] if evidence]
+           for evidence in [conditions.check(project, rule, repo)] if evidence]
     if not met:
         return []
     notices = []

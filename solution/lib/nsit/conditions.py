@@ -90,8 +90,57 @@ def _git(project: Project, *args: str):
     return out.stdout if out.returncode == 0 else None
 
 
-def _in_repo(project: Project) -> bool:
-    return (_git(project, "rev-parse", "--is-inside-work-tree") or "").strip() == "true"
+class Repo:
+    """What the checks ask git about the project as a whole, asked once per evaluation."""
+
+    def __init__(self, project: Project):
+        self.project = project
+        self._cache: dict = {}
+
+    def git(self, *args: str):
+        return _git(self.project, *args)
+
+    def _once(self, key, compute):
+        if key not in self._cache:
+            self._cache[key] = compute()
+        return self._cache[key]
+
+    @property
+    def in_tree(self) -> bool:
+        return self._once("tree", lambda: (self.git("rev-parse", "--is-inside-work-tree") or "").strip() == "true")
+
+    @property
+    def branch(self) -> str:
+        return self._once("branch", lambda: (self.git("symbolic-ref", "--short", "-q", "HEAD") or "").strip())
+
+    def has_commit(self, sha: str) -> bool:
+        return self._once(("commit", sha), lambda: self.git("rev-parse", "--verify", "-q", f"{sha}^{{commit}}")
+                          is not None)
+
+
+_CREATED = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+
+class Start:
+    """Where a git condition is measured from: its baseline commit, or, when that commit is gone
+    (history rewritten, a shallow clone), the rule's creation time, with a note saying so."""
+
+    def __init__(self, repo: Repo, until: dict, created):
+        self.base, self.since, self.note = until.get("baseline"), None, None
+        self.known = True
+        if self.base and not repo.has_commit(self.base):
+            self.known = isinstance(created, str) and bool(_CREATED.match(created))
+            self.note = (f"baseline commit {self.base} not found, measured from "
+                         f"{created if self.known else 'an unknown time'}")
+            self.base, self.since = None, created if self.known else None
+
+    def range(self, end: str):
+        """git arguments for the commits after the start up to `end`, or None when it cannot be told."""
+        if not self.known:
+            return None
+        if self.base:
+            return [f"{self.base}..{end}"]
+        return [f"--since={self.since}", end] if self.since else [end]
 
 
 def _matching_tags(project: Project, glob: str) -> list:
@@ -117,11 +166,6 @@ def baseline(project: Project, until: dict) -> dict:
     return until
 
 
-def _range(until: dict) -> str:
-    base = until.get("baseline")
-    return f"{base}..HEAD" if base else "HEAD"
-
-
 def _merge_sources(branch: str) -> list:
     """Default merge subjects (git, GitHub, GitLab) that name `branch` as what was merged."""
     b = re.escape(branch)
@@ -133,25 +177,26 @@ def _merge_sources(branch: str) -> list:
     )]
 
 
-def _merged(project: Project, until: dict):
+def _merged(repo: Repo, until: dict, start: Start):
     branch = until["value"]
-    base = until.get("baseline")
-    current = (_git(project, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
-    if current == branch:
+    if repo.branch == branch:
         return None  # on the branch itself, its own commits and merges say nothing about it being merged
     for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
-        tip = _git(project, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
+        tip = repo.git("rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
         if not tip:
             continue
         tip = tip.strip()
-        if _git(project, "merge-base", "--is-ancestor", tip, "HEAD") is None:
+        if repo.git("merge-base", "--is-ancestor", tip, "HEAD") is None:
             continue
-        new = _git(project, "rev-list", "--count", f"{base}..{tip}" if base else tip)
+        span = start.range(tip)
+        new = repo.git("rev-list", "--count", *span) if span else None
         if new and int(new.strip() or 0) > 0:
             return f"branch {branch} ({tip[:7]}) is merged into HEAD"
+    span = start.range("HEAD")
+    if not span:
+        return None
     sources = _merge_sources(branch)
-    log = _git(project, "log", "--merges", "--format=%h%x09%s", _range(until)) or ""
-    for line in log.splitlines():
+    for line in (repo.git("log", "--merges", "--format=%h%x09%s", *span) or "").splitlines():
         sha, _, subject = line.partition("\t")
         for source in sources:
             m = source.match(subject.strip())
@@ -160,14 +205,16 @@ def _merged(project: Project, until: dict):
     return None
 
 
-def _tag(project: Project, until: dict):
+def _tag(repo: Repo, until: dict, start: Start):
     known = set(until.get("tags") or [])
-    new = [t for t in _matching_tags(project, until["value"]) if t not in known and _tag_print(t) not in known]
+    new = [t for t in _matching_tags(repo.project, until["value"])
+           if t not in known and _tag_print(t) not in known]
     return f"tag {new[0][:80]} was created" if new else None
 
 
-def _commit(project: Project, until: dict):
-    log = _git(project, "log", "--format=%h%x00%B%x1e", _range(until)) or ""
+def _commit(repo: Repo, until: dict, start: Start):
+    span = start.range("HEAD")
+    log = (repo.git("log", "--format=%h%x00%B%x1e", *span) or "") if span else ""
     needle = until["value"].lower()
     for entry in log.split("\x1e"):
         sha, _, message = entry.strip().partition("\x00")
@@ -222,7 +269,8 @@ _COMPARE = {
 }
 
 
-def _version(project: Project, until: dict):
+def _version(repo: Repo, until: dict, start: Start):
+    project = repo.project
     op, wanted = _VERSION.match(until["value"]).groups()
     found = project_version(project)
     have = _numbers(found[0]) if found else None
@@ -231,7 +279,7 @@ def _version(project: Project, until: dict):
     return f"version {'.'.join(map(str, have))} in {found[1]}"
 
 
-def _date(project: Project, until: dict):
+def _date(repo: Repo, until: dict, start: Start):
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     return f"today is {today}" if today >= until["value"] else None
 
@@ -251,33 +299,42 @@ _CHECKS = {
     "commit": _commit,
     "version": _version,
     "date": _date,
-    "exists": lambda p, u: f"`{u['value']}` exists" if _path(p, u["value"]) else None,
-    "gone": lambda p, u: f"`{u['value']}` is gone" if not _path(p, u["value"]) else None,
+    "exists": lambda r, u, s: f"`{u['value']}` exists" if _path(r.project, u["value"]) else None,
+    "gone": lambda r, u, s: f"`{u['value']}` is gone" if not _path(r.project, u["value"]) else None,
 }
 _NEEDS_GIT = ("merged", "tag", "commit")
 
 
-def check(project: Project, rule: dict):
-    """The evidence that the rule's end condition is met, or None.
+def evaluate(project: Project, rule: dict, repo: Repo | None = None) -> tuple:
+    """`(evidence, note)`: the evidence when the rule's end condition is met, else None; and a note when
+    the condition had to be measured some other way than asked (a missing baseline commit), else None.
 
-    Outside a git repo the git conditions are not met; a manual condition never is.
+    Outside a git repo the git conditions are not met; a manual condition never is. Pass one `repo` to
+    evaluate several rules with one look at git.
     """
     until = rule.get("until") if isinstance(rule, dict) else None
     if not isinstance(until, dict):
-        return None
+        return None, None
     test = _CHECKS.get(until.get("kind"))
     value, base = until.get("value"), until.get("baseline")
     # The ledger can be edited by hand: what reaches git must still be a valid form and a hex commit.
     if test is None or not isinstance(value, str) or not _FORMS[until["kind"]][0](value):
-        return None
+        return None, None
     if base is not None and not (isinstance(base, str) and _HEX.match(base)):
-        return None
-    if until["kind"] in _NEEDS_GIT and not _in_repo(project):
-        return None
+        return None, None
+    repo = repo or Repo(project)
+    if until["kind"] in _NEEDS_GIT and not repo.in_tree:
+        return None, None
     try:
-        return test(project, until)
+        start = Start(repo, until, rule.get("created")) if until["kind"] in _NEEDS_GIT else None
+        return test(repo, until, start), start.note if start else None
     except (ValueError, AttributeError, TypeError):
-        return None  # a hand-edited condition that no longer parses is simply not met
+        return None, None  # a hand-edited condition that no longer parses is simply not met
     except OSError as exc:
         log_error(project, f"condition of {rule.get('id')}", exc)
-        return None
+        return None, None
+
+
+def check(project: Project, rule: dict, repo: Repo | None = None):
+    """The evidence that the rule's end condition is met, or None. The public single-rule check."""
+    return evaluate(project, rule, repo)[0]
