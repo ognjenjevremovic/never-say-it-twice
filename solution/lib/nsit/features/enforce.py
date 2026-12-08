@@ -12,7 +12,8 @@ import re
 from .. import globs, guard, ledger, patterns
 from ..persist import log_error
 from ..redact import redact
-from ..registry import on, rule_option, rule_sentence
+from ..registry import on, rule_check, rule_option, rule_sentence
+from . import expiry
 
 
 def _regex(value: str) -> str:
@@ -111,12 +112,6 @@ def _detects(rule: dict, command: str) -> bool:
         _search(_patterns(rule, "detect_commands"), command)
 
 
-def ended_before_block(ctx, rule: dict) -> bool:
-    """Hook point for end conditions (ISSUE-03): re-check this one rule's condition before it blocks
-    or counts a break, end it when met, and return True. Until then only `status` ends a rule."""
-    return False
-
-
 def _count_breaks(ctx, rule_ids: list, command: str) -> tuple:
     """Record a break on each detected rule, deciding again under the lock.
 
@@ -151,19 +146,21 @@ def check_bash(ctx):
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or guard.is_own_command(command):
         return None
-    rules = ledger.active(ledger.load(ctx.project))
-    denied = [r for r in rules if _blocks(r, command) and not ended_before_block(ctx, r)]
+    rules, ended = expiry.unended(ctx.project, [r for r in ledger.active(ledger.load(ctx.project))
+                                                if _blocks(r, command) or _detects(r, command)])
+    ended_notice = {"context": "\n".join(ended)} if ended else {}
+    denied = [r for r in rules if _blocks(r, command)]
     if denied:  # the command will not run, so it breaks nothing
-        return {"permission": "deny", "final": True, "reason": "\n\n".join(block_reason(r) for r in denied)}
-    detected = [r["id"] for r in rules if _detects(r, command) and not ended_before_block(ctx, r)]
+        return {**ended_notice, "permission": "deny", "final": True,
+                "reason": "\n\n".join(block_reason(r) for r in denied)}
+    detected = [r["id"] for r in rules if _detects(r, command)]
     blocking, escalated, reminded = _count_breaks(ctx, detected, command) if detected else ([], [], [])
     reasons = [block_reason(r) for r in blocking]
     reasons += [block_reason(r) + " It was broken twice, so it is now blocked." for r in escalated]
     if reasons:
-        return {"permission": "deny", "final": True, "reason": "\n\n".join(reasons)}
-    if reminded:
-        return {"context": "\n\n".join(reminder(r) for r in reminded)}
-    return None
+        return {**ended_notice, "permission": "deny", "final": True, "reason": "\n\n".join(reasons)}
+    context = ended + [reminder(r) for r in reminded]
+    return {"context": "\n\n".join(context)} if context else None
 
 
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
@@ -227,11 +224,12 @@ def check_paths(ctx):
         return None
     fold = str.casefold if case_insensitive(os.path.realpath(str(ctx.project.root))) else str
     paths = [fold(p) for p in paths]
-    denied = [r for r in ledger.active(ledger.load(ctx.project))
-              if _path_blocked(ctx, r, paths, fold) and not ended_before_block(ctx, r)]
-    if not denied:
-        return None
-    return {"permission": "deny", "final": True, "reason": "\n\n".join(block_reason(r) for r in denied)}
+    denied, ended = expiry.unended(ctx.project, [r for r in ledger.active(ledger.load(ctx.project))
+                                                 if _path_blocked(ctx, r, paths, fold)])
+    answer = {"context": "\n".join(ended)} if ended else {}
+    if denied:
+        answer.update(permission="deny", final=True, reason="\n\n".join(block_reason(r) for r in denied))
+    return answer or None
 
 
 def command_words(pattern: str) -> str:
@@ -259,7 +257,77 @@ def enforced_sentence(rule: dict):
     return f"Enforced: {listed} are blocked."
 
 
+# "Never" wording: a forbidding word, then `run`/`use` and a command, or a back-ticked command.
+_FORBIDS = re.compile(r"\b(?:never|don['\u2019]t|do\s+not|stop|no\s+more)\s+(?:(?:run|use|running|using)\b\s*)?",
+                      re.IGNORECASE)
+_TICKED = re.compile(r"`([^`\n]+)`")
+_WORD = re.compile(r"[A-Za-z][\w.:-]*")
+# Programs a plain word may name; a command after a word not on this list is not guessed.
+KNOWN_PROGRAMS = frozenset(
+    "git npm pnpm yarn bun npx pnpx bunx node deno python python3 pip pip3 uv poetry pipenv docker kubectl "
+    "helm terraform make cargo go gh brew apt apt-get sudo rm curl wget ssh scp rsync jest vitest pytest "
+    "eslint prettier tsc vite next prisma rails rake bundle gradle mvn dotnet composer mix".split())
+# Programs whose second word (a subcommand) belongs in the pattern.
+WITH_SUBCOMMAND = frozenset(
+    "git npm pnpm yarn bun docker kubectl helm terraform make cargo go gh brew apt apt-get pip pip3 uv "
+    "poetry prisma bundle mix dotnet composer".split())
+NOT_SUBCOMMANDS = frozenset(
+    "to for in on at by as with without when while unless and or again anymore directly ever here there "
+    "the a an this that it from into before after instead locally manually".split())
+_SPECIAL = set(".^$*+?{}[]\\|()")
+NO_SUGGESTION = "<a regex for the command>"
+
+
+def _pattern(words: list) -> str:
+    body = r"\s+".join("".join("\\" + c if c in _SPECIAL else c for c in w) for w in words)
+    return r"\b" + body + (r"\b" if re.match(r"\w", words[-1][-1:]) else "")
+
+
+def _named(rest: str, said_run_or_use: bool) -> str | None:
+    """The pattern for the command right after the forbidding words, "" when one is meant but cannot be
+    named, or None when the words do not forbid a command."""
+    ticked = _TICKED.match(rest)
+    if ticked:
+        words = ticked.group(1).split()
+        return _pattern(words) if words and "'" not in ticked.group(1) else ""
+    if not said_run_or_use:
+        return None
+    words = _WORD.findall(rest.split(",")[0].split(";")[0])[:2]
+    if not words or words[0].lower() not in KNOWN_PROGRAMS:
+        return ""
+    program = words[0].lower()
+    if (len(words) > 1 and program in WITH_SUBCOMMAND and re.fullmatch(r"[a-z][a-z0-9:_-]*", words[1])
+            and words[1] not in NOT_SUBCOMMANDS and rest.split()[1:2] == [words[1]]):
+        return _pattern([program, words[1]])
+    return _pattern([program])
+
+
+def suggestion(text: str) -> str | None:
+    """The `--block-command` value to suggest for a rule that forbids a command, `NO_SUGGESTION` when it
+    forbids one that cannot be named, or None when it forbids none."""
+    for match in _FORBIDS.finditer(text):
+        said = bool(re.search(r"(?:run|use|running|using)\s*$", match.group(0), re.IGNORECASE))
+        pattern = _named(text[match.end():], said)
+        if pattern is not None:
+            return pattern or NO_SUGGESTION
+    return None
+
+
+def suggest_enforcement(project, data: dict, rule: dict, args):
+    """A "never" rule kept without enforcement stays a reminder; say how to make it a block. It never
+    blocks on its own."""
+    enforce = rule.get("enforce") or {}
+    if any(enforce.get(k) for k in ("block_commands", "block_paths", "detect_commands")):
+        return None
+    pattern = suggestion(str(rule.get("text") or ""))
+    if pattern is None:
+        return None
+    return [f"To enforce it, run: nsit update {rule['id']} --block-command '{pattern}'"]
+
+
 def register():
+    # After the clean check (90): only a rule that is really added gets the suggestion.
+    rule_check(suggest_enforcement, order=95)
     rule_option("--block-command", "block Bash commands matching this regex (repeatable)",
                 _store("block_commands"), action="append", type=_regex, metavar="REGEX",
                 dest="block_command")

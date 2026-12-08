@@ -57,31 +57,36 @@ def notice(rule: dict, reason: str) -> str:
     return f"Rule {rule['id']} ended: {rule['until']['text']} ({reason}). It no longer applies."
 
 
-def end_met(project, rules: list) -> list:
-    """End every given rule whose condition is met (the transaction re-renders). Returns the notices."""
+def _end_met(project, rules: list) -> dict:
+    """End every given rule whose condition is met (the transaction re-renders): `{id: notice}`."""
     repo = conditions.Repo(project)
-    met = [(rule["id"], evidence) for rule in rules
+    met = [(rule["id"], evidence) for rule in rules if isinstance(rule.get("until"), dict)
            for evidence in [conditions.check(project, rule, repo)] if evidence]
     if not met:
-        return []
-    notices = []
+        return {}
+    notices = {}
     with ledger.transaction(project) as data:
         for rule_id, evidence in met:
             rule = ledger.find(data, rule_id)
             if rule and rule.get("status") == "active":
                 end(rule, evidence, "ended")
-                notices.append(notice(rule, rule["ended"]["reason"]))
+                notices[rule_id] = notice(rule, rule["ended"]["reason"])
     return notices
 
 
-def end_if_met(project, rule: dict):
-    """Re-check one rule now and end it when its condition is met.
+def end_met(project, rules: list) -> list:
+    """End every given rule whose condition is met. Returns the notices."""
+    return list(_end_met(project, rules).values())
 
-    The public single-rule check: enforcement calls it before it blocks. Returns the notice
-    (`Rule r4 ended: … It no longer applies.`) when the rule ended, or None when it still applies.
+
+def unended(project, rules: list) -> tuple:
+    """Re-check the given rules now, before a feature acts on them: `(rules still in force, notices)`.
+
+    A rule whose condition was met since the last prompt is ended here, so it never blocks or surfaces
+    after its end; the notice tells Claude in the same answer.
     """
-    notices = end_met(project, [rule]) if rule.get("status") == "active" else []
-    return notices[0] if notices else None
+    ended = _end_met(project, rules)
+    return [r for r in rules if r.get("id") not in ended], list(ended.values())
 
 
 def expire(ctx):

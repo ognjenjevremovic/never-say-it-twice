@@ -122,11 +122,30 @@ def shared_words(command: str, text: str) -> int:
     return len({t.lower() for t in command_tokens(command)} & words)
 
 
+_SCRIPT_VARIANT = re.compile(r"^([A-Za-z0-9_-]+):[A-Za-z0-9_:.-]+$")
+
+
+def _with_script_names(tokens: set) -> set:
+    """Each token, and for a package script `name:variant` also `name`."""
+    found = set(tokens)
+    for token in tokens:
+        match = _SCRIPT_VARIANT.match(token)
+        if match:
+            found.add(match.group(1))
+    return found
+
+
 def related(failed: str, worked: str) -> bool:
     """True when `worked` looks like the fixed form of `failed`: both run project commands, they are not
-    the same command, and their main simple commands share a significant token."""
+    the same command, and their main simple commands share a significant token (a script `name:variant`
+    shares `name`). When either has no significant token (`node --test`), the main commands must be the
+    same once leading environment assignments are dropped, flags kept: `TZ=UTC node --test`."""
     if is_plugin_call(failed) or is_plugin_call(worked):
         return False
     if normalise(failed) == normalise(worked):
         return False
-    return bool(command_tokens(failed) & command_tokens(worked))
+    failed_tokens, worked_tokens = command_tokens(failed), command_tokens(worked)
+    if not failed_tokens or not worked_tokens:
+        main = _main_command(failed)
+        return bool(main) and main == _main_command(worked)
+    return bool(_with_script_names(failed_tokens) & _with_script_names(worked_tokens))

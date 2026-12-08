@@ -9,7 +9,8 @@ from ..persist import redact_all
 from ..redact import redact
 from ..registry import command
 from .expiry import end
-from .remember import add_rule_arguments, apply_rule_options
+from . import surface
+from .remember import add_rule_arguments, apply_rule_options, session_id
 
 TRACKED = ("text", "why", "by", "source", "scope", "until", "enforce")
 
@@ -99,6 +100,8 @@ def run_update(args, project) -> int:
     if not fields:
         print(f"{args.id} is unchanged: it already says that.")
         return 0
+    if updated.get("status") == "active":
+        surface.mark_surfaced(project, session_id(), [updated])
     _report(project, "Updated", updated)
     if redacted:
         print("Something that looked like a secret was replaced with [redacted] before saving; "
