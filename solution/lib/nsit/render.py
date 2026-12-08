@@ -75,6 +75,8 @@ def main_file_text(rules: list) -> str | None:
 
 def render(project: Project, data: dict) -> list:
     """Rewrite the always-loaded rule file and the files features own. Returns the files changed (written or removed)."""
+    if project.is_home:
+        return []
     rules = [r for r in data.get("rules", []) if r.get("status") == "active" and is_everywhere(r)]
     text = main_file_text(rules)
     changed = []
@@ -89,6 +91,8 @@ def render(project: Project, data: dict) -> list:
 
 
 def file_for(project: Project, rule: dict):
+    if project.is_home:
+        return None
     if is_everywhere(rule):
         return project.rule_file
     for _render, locate in registry.rule_file_functions():

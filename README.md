@@ -42,7 +42,7 @@ Requirements:
 
 ## What it writes, and where
 
-Everything is inside the project. Nothing goes to your home folder or the plugin folder.
+Everything is inside the project. Nothing goes to your home folder or the plugin folder: started in the home folder itself, the plugin keeps the ledger but writes no rule file into `~/.claude/rules/`, and says so at session start.
 
 | Path | What is in it | Commit it? |
 |---|---|---|

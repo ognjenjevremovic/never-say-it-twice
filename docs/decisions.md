@@ -20,6 +20,7 @@ What was decided, what was weighed against it, and why. The full question-by-que
 
 ## D3. Memory lives in files Claude Code already loads
 - **Chosen:** a ledger, `.claude/never-say-it-twice/memory.json`, rendered into `.claude/rules/never-say-it-twice.md` (always loaded) and `.claude/rules/never-say-it-twice/<scope>.md` with `paths:` frontmatter and a `# Project memory for <globs>` heading (loaded by Claude Code only in those folders). A rule comes back next session with no hook running, and reaches a teammate who never installed the plugin.
+- **Never into the home folder** (REVIEW-10 M7). When the project root is the home folder, `~/.claude/rules/` would load in every project, so nothing is rendered there: the ledger still keeps the rules, and session start says once `never-say-it-twice: not writing rules into your home folder; start Claude Code in a project folder`.
 - **Rejected:**
   - A private store injected by hooks: invisible to teammates, and every rule is paid for on every turn.
   - A managed block inside `CLAUDE.md`: mixes generated and hand-written lines, and grows the always-loaded file.
