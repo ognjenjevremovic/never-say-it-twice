@@ -423,6 +423,12 @@ class RelatedCommandLessonTest(FailureTest):
                 self.assertEqual(self.attempt(command, "s6"), {})
         self.assertEqual(self.attempt("npm test -- --grep hours", "s6")["permissionDecision"], "deny")
 
+    def test_a_word_only_the_lesson_names_does_not_exempt_a_command_when_a_fix_is_kept(self):
+        self.lesson("pnpm test", "TZ=UTC pnpm test", "Run the date tests with TZ=UTC pnpm test.",
+                    "the date tests fail outside UTC")
+        self.assertEqual(self.attempt("pnpm test date", "s8")["permissionDecision"], "deny")
+        self.assertEqual(self.attempt("TZ=UTC pnpm test date", "s9"), {})
+
     def test_a_command_the_lesson_names_is_never_denied_even_without_a_kept_fix(self):
         self.command_fails("npm test", "Exit code 1\n# fail 1", session="old")
         self.command_fails("npm test", "Exit code 1\n# fail 1", session="older")
@@ -440,6 +446,38 @@ class RelatedCommandLessonTest(FailureTest):
         for command in ("cargo build", "git status", "ls test", "pnpm lint"):
             with self.subTest(command):
                 self.assertEqual(self.attempt(command, "s5"), {})
+
+
+class DifferentCommandsStayDifferentTest(FailureTest):
+    """A resource name after a secret word is not redacted, so two commands never share a key (REVIEW-12 P3)."""
+
+    def test_a_lesson_from_one_secret_name_does_not_claim_another(self):
+        self.command_fails("kubectl get secret app1-tls -o yaml", "Exit code 1\nError from server (NotFound)")
+        r = self.nsit("learn", "Create the TLS secret first", "--why", "it is not there yet",
+                      "--failed", "kubectl get secret app1-tls -o yaml", env={"NSIT_SESSION_ID": "sess-1"})
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(self.ledger()["rules"][0]["source"]["command"], "kubectl get secret app1-tls -o yaml")
+        r = self.hook("pre-tool-use", self.bash_event("kubectl get secret billing2-db -o yaml", session="s2"))
+        reason = r.json()["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertTrue(reason.startswith("A related command failed here before"), reason)
+
+
+class ManyLessonsSpeedTest(FailureTest):
+    """50 lessons and a long command: the lesson gate reads each lesson's words once (REVIEW-12 P4)."""
+
+    def test_the_lesson_gate_stays_fast(self):
+        import time
+        for k in range(50):
+            self.command_fails(f"npm test --shard={k}", "Exit code 1\n# fail 1", session="old")
+            r = self.nsit("learn", f"Run shard {k} with w{k * 7} set", "--why", f"shard {k} needs it",
+                          "--failed", f"npm test --shard={k}", "--force-new")
+            self.assertEqual(r.code, 0, r)
+        command = "npm test " + " ".join(f"w{i}" for i in range(20_000))
+        start = time.monotonic()
+        r = self.hook("pre-tool-use", self.bash_event(command, session="new"))
+        elapsed = time.monotonic() - start
+        self.assertEqual((r.code, r.out), (0, ""))
+        self.assertLess(elapsed, 1.5)
 
 
 class LongCommandTest(FailureTest):

@@ -197,6 +197,19 @@ class SecretSaidInWordsTest(ProjectTest):
         self.assertTrue((self.state_dir / "sessions" / "sess-1.json").is_file())
         self.assert_nowhere(self.VALUE)
 
+    def test_a_dictionary_word_password_in_the_prompt_is_redacted_everywhere(self):
+        for n, value in enumerate(("sword" + "fish", "Summer" + "Time", "Let" + "mein")):
+            with self.subTest(value):
+                sid = f"dict-{n}"
+                prompt = (f"From now on always use this for deploys: the database password is {value} "
+                          "because staging needs it")
+                self.hook("user-prompt-submit", {"session_id": sid, "prompt": prompt})
+                r = self.nsit("remember", f"Deploy {n} with the staging DB.", "--why", "reason not given",
+                              "--force-new", env={"NSIT_SESSION_ID": sid})
+                self.assertEqual(r.code, 0, r)
+                self.assertIn("password is [redacted] because", self.ledger()["rules"][-1]["source"]["quote"])
+                self.assert_nowhere(value)
+
     def test_every_secret_word_and_separator(self):
         keys = ("password", "passwd", "pwd", "passphrase", "secret", "token", "api key", "api-key",
                 "apikey", "access key", "private key", "client secret", "Password", "API key")
@@ -245,6 +258,11 @@ class SaidInWordsKeepsProseTest(ProjectTest):
         "client secret = s3cr3tval today": "s3cr3tval",
         "the password is SuperSecretPassword today": "SuperSecretPassword",
         "the passphrase is correct-horse-battery-staple today": "correct-horse-battery-staple",
+        # "never keep a secret" wins over prose after an explicit is/:/= (REVIEW-12 P1)
+        "the password is correcthorsebatterystaple today": "correcthorsebatterystaple",
+        "the api key is abc for now": "abc for",
+        "the token -> hunter today": "hunter",
+        "the secret was Bluebird yesterday": "Bluebird",
     }
 
     def remember(self, text: str):
@@ -297,6 +315,10 @@ class OtherWordingsTest(ProjectTest):
         "Tokens were revoked, then reissued",
         "SyntaxError: Unexpected token '=' in config.js",
         "Parse error: unexpected token \"{\" at line 3",
+        # names that only follow a secret word (REVIEW-12 P3)
+        "Inspect it with kubectl get secret app1-tls -o yaml",
+        "Use token v1beta1 endpoints only.",
+        "the password field1 must be hidden",
     ]
 
     def test_each_form_never_reaches_a_written_file(self):
