@@ -23,7 +23,14 @@ _NSIT = re.compile(r"\s*nsit(?:\s|$)")
 def _search(pattern: str, text: str) -> bool:
     try:
         return re.search(pattern, text) is not None
-    except re.error:
+    except re.error:  # a hand-edited ledger; `nsit` itself rejects bad patterns
+        return False
+
+
+def _in_folders(rel: str, patterns: list) -> bool:
+    try:
+        return globs.matches(rel, patterns)
+    except ValueError:  # a hand-edited ledger; `nsit` itself rejects bad globs
         return False
 
 
@@ -80,7 +87,7 @@ def _folder_rules(ctx) -> list:
     if rel is None:
         return []
     return [r for r in ledger.active(ledger.load(ctx.project))
-            if scope_of(r, "paths") and globs.matches(rel, scope_of(r, "paths"))]
+            if _in_folders(rel, scope_of(r, "paths"))]
 
 
 def folder_gate(ctx):

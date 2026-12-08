@@ -143,3 +143,20 @@ class PromptScopeTest(ProjectTest):
         for text in ("fix the releases page", "prerelease checks", "shipit is a tool", "refactor auth"):
             with self.subTest(text=text):
                 self.assertIsNone(self.prompt(text))
+
+
+class BrokenLedgerScopeTest(ProjectTest):
+    def test_a_hand_edited_bad_glob_or_regex_does_not_break_the_hook(self):
+        self.nsit("remember", "Broken", "--why", "x", "--paths", "src/a/**", "--when-command", "a")
+        self.nsit("remember", "Validate bodies", "--why", "junk", "--paths", "src/api/**")
+        data = self.ledger()
+        data["rules"][0]["scope"] = {"paths": ["src/{api"], "commands": ["migrate("], "prompts": []}
+        self.ledger_path.write_text(json.dumps(data))
+        write = {"session_id": "sess-1", "hook_event_name": "PreToolUse", "tool_name": "Write",
+                 "tool_input": {"file_path": str(self.root / "src/api/a.ts"), "content": "x"}}
+        verdict, reason = decision(self.hook("pre-tool-use", write))
+        self.assertEqual(verdict, "deny")
+        self.assertIn("[r2]", reason)
+        self.assertEqual(decision(self.hook("pre-tool-use", self.bash_event("python manage.py migrate"))),
+                         (None, None))
+        self.assertEqual(decision(self.hook("pre-tool-use", self.bash_event("nsit list")))[0], "allow")
