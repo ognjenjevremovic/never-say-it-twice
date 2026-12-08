@@ -12,7 +12,7 @@ import re
 from .. import globs, guard, ledger, patterns
 from ..persist import log_error
 from ..redact import redact
-from ..registry import on, rule_option, rule_sentence
+from ..registry import on, rule_check, rule_option, rule_sentence
 from . import expiry
 
 
@@ -257,7 +257,77 @@ def enforced_sentence(rule: dict):
     return f"Enforced: {listed} are blocked."
 
 
+# "Never" wording: a forbidding word, then `run`/`use` and a command, or a back-ticked command.
+_FORBIDS = re.compile(r"\b(?:never|don['\u2019]t|do\s+not|stop|no\s+more)\s+(?:(?:run|use|running|using)\b\s*)?",
+                      re.IGNORECASE)
+_TICKED = re.compile(r"`([^`\n]+)`")
+_WORD = re.compile(r"[A-Za-z][\w.:-]*")
+# Programs a plain word may name; a command after a word not on this list is not guessed.
+KNOWN_PROGRAMS = frozenset(
+    "git npm pnpm yarn bun npx pnpx bunx node deno python python3 pip pip3 uv poetry pipenv docker kubectl "
+    "helm terraform make cargo go gh brew apt apt-get sudo rm curl wget ssh scp rsync jest vitest pytest "
+    "eslint prettier tsc vite next prisma rails rake bundle gradle mvn dotnet composer mix".split())
+# Programs whose second word (a subcommand) belongs in the pattern.
+WITH_SUBCOMMAND = frozenset(
+    "git npm pnpm yarn bun docker kubectl helm terraform make cargo go gh brew apt apt-get pip pip3 uv "
+    "poetry prisma bundle mix dotnet composer".split())
+NOT_SUBCOMMANDS = frozenset(
+    "to for in on at by as with without when while unless and or again anymore directly ever here there "
+    "the a an this that it from into before after instead locally manually".split())
+_SPECIAL = set(".^$*+?{}[]\\|()")
+NO_SUGGESTION = "<a regex for the command>"
+
+
+def _pattern(words: list) -> str:
+    body = r"\s+".join("".join("\\" + c if c in _SPECIAL else c for c in w) for w in words)
+    return r"\b" + body + (r"\b" if re.match(r"\w", words[-1][-1:]) else "")
+
+
+def _named(rest: str, said_run_or_use: bool) -> str | None:
+    """The pattern for the command right after the forbidding words, "" when one is meant but cannot be
+    named, or None when the words do not forbid a command."""
+    ticked = _TICKED.match(rest)
+    if ticked:
+        words = ticked.group(1).split()
+        return _pattern(words) if words and "'" not in ticked.group(1) else ""
+    if not said_run_or_use:
+        return None
+    words = _WORD.findall(rest.split(",")[0].split(";")[0])[:2]
+    if not words or words[0].lower() not in KNOWN_PROGRAMS:
+        return ""
+    program = words[0].lower()
+    if (len(words) > 1 and program in WITH_SUBCOMMAND and re.fullmatch(r"[a-z][a-z0-9:_-]*", words[1])
+            and words[1] not in NOT_SUBCOMMANDS and rest.split()[1:2] == [words[1]]):
+        return _pattern([program, words[1]])
+    return _pattern([program])
+
+
+def suggestion(text: str) -> str | None:
+    """The `--block-command` value to suggest for a rule that forbids a command, `NO_SUGGESTION` when it
+    forbids one that cannot be named, or None when it forbids none."""
+    for match in _FORBIDS.finditer(text):
+        said = bool(re.search(r"(?:run|use|running|using)\s*$", match.group(0), re.IGNORECASE))
+        pattern = _named(text[match.end():], said)
+        if pattern is not None:
+            return pattern or NO_SUGGESTION
+    return None
+
+
+def suggest_enforcement(project, data: dict, rule: dict, args):
+    """A "never" rule kept without enforcement stays a reminder; say how to make it a block. It never
+    blocks on its own."""
+    enforce = rule.get("enforce") or {}
+    if any(enforce.get(k) for k in ("block_commands", "block_paths", "detect_commands")):
+        return None
+    pattern = suggestion(str(rule.get("text") or ""))
+    if pattern is None:
+        return None
+    return [f"To enforce it, run: nsit update {rule['id']} --block-command '{pattern}'"]
+
+
 def register():
+    # After the clean check (90): only a rule that is really added gets the suggestion.
+    rule_check(suggest_enforcement, order=95)
     rule_option("--block-command", "block Bash commands matching this regex (repeatable)",
                 _store("block_commands"), action="append", type=_regex, metavar="REGEX",
                 dest="block_command")
