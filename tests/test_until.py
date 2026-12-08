@@ -60,7 +60,10 @@ class UntilOptionTest(GitProjectTest):
         self.git("tag", "v1.0.0")
         self.git("tag", "other")
         self.nsit("remember", "Freeze the API", "--why", "release", "--until", "tag:v*")
-        self.assertEqual(self.ledger()["rules"][0]["until"]["tags"], ["v1.0.0"])
+        until = self.ledger()["rules"][0]["until"]
+        self.assertEqual(len(until["tags"]), 1)
+        self.assertRegex(until["tags"][0], r"^[0-9a-f]{16}$")
+        self.assertNotIn("v1.0.0", json.dumps(until))
 
     def test_a_condition_redaction_would_change_is_refused(self):
         secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
@@ -152,6 +155,20 @@ class ConditionTableTest(ConditionChecks):
         self.assertNotMet(rid)
         self.git("tag", "v1.1.0")
         self.assertMet(rid, "tag v1.1.0 was created")
+
+    def test_a_pre_existing_tag_that_looks_like_a_token_is_not_new(self):
+        old = "release-9f8e7d6c5b4a39281706f5e4d3c2b1a0ffeeddcc"
+        self.git("tag", old)
+        rid = self.remember("tag:release-*")
+        self.assertNotIn("[redacted]", self.ledger_path.read_text())
+        self.assertNotMet(rid)
+        self.git("tag", "release-2")
+        self.assertMet(rid, "tag release-2 was created")
+
+    def test_a_tag_glob_that_redaction_would_change_is_refused(self):
+        r = self.nsit("remember", "R", "--why", "x", "--until", "tag:ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8*")
+        self.assertEqual(r.code, 2, r)
+        self.assertIn("secret", r.err)
 
     def test_each_version_operator(self):
         (self.root / "package.json").write_text('{"name": "app", "version": "2.1.0"}')

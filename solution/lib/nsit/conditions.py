@@ -9,13 +9,14 @@ it reaches Claude's context, and a commit subject is text anyone with a pull req
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
 from datetime import datetime, timezone
 
 from .paths import Project
-from .redact import redact
+from . import patterns
 
 _BRANCH = re.compile(r"^[A-Za-z0-9_][\w./-]*$")
 _TAG_GLOB = re.compile(r"^[\w.*?\[\]/-]+$")
@@ -62,7 +63,9 @@ def parse(text: str) -> dict:
     kind, value = kind.strip().lower(), value.strip()
     form = _FORMS.get(kind) if sep else None
     if form and form[0](value):
-        if redact(value) != value:
+        try:
+            patterns.check_secret_free(value)
+        except ValueError:
             raise SecretLike(f"--until {kind}:… looks like it holds a secret; secrets are never kept")
         if kind == "version":
             op, number = _VERSION.match(value).groups()
@@ -93,6 +96,11 @@ def _matching_tags(project: Project, glob: str) -> list:
     return sorted((_git(project, "tag", "--list", glob) or "").split())
 
 
+def _tag_print(tag: str) -> str:
+    """A tag as stored: tag names are not secrets, but redaction would rewrite one that looks random."""
+    return hashlib.sha256(tag.encode("utf-8")).hexdigest()[:16]
+
+
 def baseline(project: Project, until: dict) -> dict:
     """The condition with what it is measured from: `HEAD` now and, for tags, the tags that match now.
 
@@ -103,7 +111,7 @@ def baseline(project: Project, until: dict) -> dict:
         head = _git(project, "rev-parse", "--verify", "-q", "--short=12", "HEAD")
         until["baseline"] = head.strip() if head else None
     if until.get("kind") == "tag":
-        until["tags"] = _matching_tags(project, until["value"])
+        until["tags"] = [_tag_print(t) for t in _matching_tags(project, until["value"])]
     return until
 
 
@@ -151,7 +159,8 @@ def _merged(project: Project, until: dict):
 
 
 def _tag(project: Project, until: dict):
-    new = [t for t in _matching_tags(project, until["value"]) if t not in (until.get("tags") or [])]
+    known = set(until.get("tags") or [])
+    new = [t for t in _matching_tags(project, until["value"]) if t not in known and _tag_print(t) not in known]
     return f"tag {new[0][:80]} was created" if new else None
 
 
