@@ -20,8 +20,13 @@ _OPERATOR_CHARS = set(";&|<>()")
 _FALLBACK_TOKENS = re.compile(r"[;&|<>()]+|[^\s;&|<>()]+")
 
 
+# shlex is quadratic on a long word: only the start of a very long command is read.
+TOKENS_LIMIT = 20_000
+
+
 def _tokens(command: str) -> list:
     """Words and shell operators (`&&`, `|`, `2>&1` as `2`, `>&`, `1`), quotes removed."""
+    command = command[:TOKENS_LIMIT]
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
