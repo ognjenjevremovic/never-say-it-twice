@@ -33,16 +33,15 @@ def source_words(rule: dict) -> str:
 
 
 def rule_line(rule: dict) -> str:
-    """`- <text> Why: <why>. (<by>, <YYYY-MM-DD>, <source in words>[, more]) [<id>]`"""
+    """`- <text> Why: <why>.[ <feature sentences>] (<by>, <YYYY-MM-DD>, <source in words>[, more]) [<id>]`"""
     details = [rule.get("by") or "the person", str(rule.get("created", ""))[:10], source_words(rule)]
     for describe in registry.rule_word_functions():
         words = describe(rule)
         if words:
             details.append(words)
-    return (
-        f"- {_sentence(rule.get('text', ''))} Why: {_sentence(rule.get('why', ''))} "
-        f"({', '.join(details)}) [{rule.get('id')}]"
-    )
+    sentences = [_sentence(rule.get("text", "")), "Why: " + _sentence(rule.get("why", ""))]
+    sentences += [_sentence(s) for s in (d(rule) for d in registry.rule_sentence_functions()) if s]
+    return f"- {' '.join(sentences)} ({', '.join(details)}) [{rule.get('id')}]"
 
 
 def is_everywhere(rule: dict) -> bool:

@@ -1,7 +1,8 @@
 """Where features plug in.
 
 Each module in `nsit.features` defines `register()`, which calls `on(...)` for hook events,
-`command(...)` for CLI subcommands and `rule_option(...)` / `rule_words(...)` to extend rules.
+`command(...)` for CLI subcommands and `rule_option(...)` / `rule_words(...)` / `rule_sentence(...)`
+to extend rules.
 Shared files stay unchanged when a feature is added: a new module is enough.
 """
 from __future__ import annotations
@@ -24,6 +25,7 @@ _handlers: dict = {name: [] for name in EVENTS.values()}
 _commands: dict = {}
 _rule_options: list = []
 _rule_words: list = []
+_rule_sentences: list = []
 _loaded = False
 
 
@@ -76,6 +78,16 @@ def rule_words(describe: Callable) -> None:
 def rule_word_functions() -> list:
     load_features()
     return list(_rule_words)
+
+
+def rule_sentence(describe: Callable) -> None:
+    """`describe(rule)` returns a sentence for the rendered line after its reason, or None."""
+    _rule_sentences.append(describe)
+
+
+def rule_sentence_functions() -> list:
+    load_features()
+    return list(_rule_sentences)
 
 
 def load_features() -> None:

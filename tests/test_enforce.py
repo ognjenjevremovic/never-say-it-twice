@@ -70,3 +70,91 @@ class InvalidInputTest(EnforceTest):
             r = self.nsit("remember", "Rule", "--why", "x", *args)
             self.assertEqual(r.code, 2, (args, r))
             self.assertFalse(self.ledger_path.exists(), args)
+
+
+class DetectCommandTest(EnforceTest):
+    def setUp(self):
+        super().setUp()
+        self.remember("Use pnpm", "--why", "npm breaks the lockfile", "--detect-command", r"\bnpm\b")
+
+    def rule(self) -> dict:
+        return self.ledger()["rules"][0]
+
+    def test_starts_in_remind_mode_with_no_breaks(self):
+        self.assertEqual(self.rule()["enforce"], {"block_commands": [], "block_paths": [],
+                                                  "detect_commands": [r"\bnpm\b"],
+                                                  "mode": "remind", "breaks": 0})
+        self.assertNotIn("Enforced", self.rule_file.read_text())
+
+    def test_first_break_is_allowed_with_a_reminder_and_counted(self):
+        out = self.pre_bash("npm install x")
+        self.assertNotIn("permissionDecision", out)
+        self.assertEqual(out["additionalContext"],
+                         "This command breaks project memory rule r1: Use pnpm. "
+                         "Why: npm breaks the lockfile. One more break and it will be blocked.")
+        rule = self.rule()
+        self.assertEqual((rule["enforce"]["mode"], rule["enforce"]["breaks"]), ("remind", 1))
+        broken = [h for h in rule["history"] if h["event"] == "broken"]
+        self.assertEqual(len(broken), 1)
+        self.assertIn("npm install x", broken[0]["detail"])
+
+    def test_second_break_in_a_new_session_is_denied_and_escalates(self):
+        self.pre_bash("npm install x", session="sess-1")
+        out = self.pre_bash("npm run build", session="sess-2")
+        self.assertEqual(out["permissionDecision"], "deny")
+        reason = out["permissionDecisionReason"]
+        self.assertTrue(reason.startswith("Blocked by project memory rule r1: Use pnpm."), reason)
+        self.assertIn(f"Blocked since {TODAY} after 2 breaks.", reason)
+        self.assertIn("nsit retire r1 --why", reason)
+        self.assertTrue(reason.endswith("It was broken twice, so it is now blocked."), reason)
+        rule = self.rule()
+        events = [h["event"] for h in rule["history"]]
+        self.assertEqual(events.count("broken"), 2)
+        self.assertEqual(events.count("escalated"), 1)
+        self.assertEqual((rule["enforce"]["mode"], rule["enforce"]["breaks"]), ("block", 2))
+        self.assertIn("Enforced: `npm` commands are blocked.", self.rule_file.read_text())
+
+    def test_after_escalation_every_attempt_is_denied_without_counting(self):
+        self.pre_bash("npm install x")
+        self.pre_bash("npm install y")
+        out = self.pre_bash("npm install z")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("after 2 breaks", out["permissionDecisionReason"])
+        self.assertNotIn("broken twice", out["permissionDecisionReason"])
+        self.assertEqual(self.rule()["enforce"]["breaks"], 2)
+        self.assertEqual([h["event"] for h in self.rule()["history"]].count("broken"), 2)
+
+    def test_non_matching_and_own_commands_are_not_counted(self):
+        self.assertEqual(self.pre_bash("pnpm install x"), {})
+        self.assertEqual(self.pre_bash("nsit retire r1 --why 'npm is fine'")["permissionDecision"], "allow")
+        self.assertEqual(self.rule()["enforce"]["breaks"], 0)
+
+    def test_the_counted_command_is_redacted(self):
+        self.pre_bash("npm publish --token=ghp_" + "a1B2" * 10)
+        detail = [h for h in self.rule()["history"] if h["event"] == "broken"][0]["detail"]
+        self.assertNotIn("a1B2a1B2", detail)
+        self.assertNotIn("a1B2a1B2", self.ledger_path.read_text())
+
+    def test_invalid_pattern_exits_2_and_stores_nothing(self):
+        self.ledger_path.unlink()
+        for value in ("[npm", " "):
+            r = self.nsit("remember", "Rule", "--why", "x", "--detect-command", value)
+            self.assertEqual(r.code, 2, r)
+            self.assertFalse(self.ledger_path.exists())
+
+
+class EnforcedLineTest(EnforceTest):
+    def test_block_patterns_read_in_words_when_simple(self):
+        cases = [
+            ((r"\bnpm\b",), "`npm` commands"),
+            ((r"^git\s+push\b",), "`git push` commands"),
+            ((r"rm\s+-rf",), "`rm -rf` commands"),
+            ((r"\bnpm\b", r"\byarn\b"), "`npm` commands and `yarn` commands"),
+            ((r"npm (install|i)\b",), r"commands matching `npm (install|i)\b`"),
+            ((r"curl.*\| *sh",), r"commands matching `curl.*\| *sh`"),
+        ]
+        for i, (patterns, words) in enumerate(cases, start=1):
+            args = [a for p in patterns for a in ("--block-command", p)]
+            out = self.remember(f"Rule {i}", "--why", "x", *args).out
+            self.assertIn(f"- Rule {i}. Why: x. Enforced: {words} are blocked. (Ada Lovelace,", out)
+            self.assertIn(f"Enforced: {words} are blocked. (", self.rule_file.read_text())
