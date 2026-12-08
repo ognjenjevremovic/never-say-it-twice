@@ -49,7 +49,7 @@ def _regex_type(text: str) -> str:
 def _words(text: str) -> list:
     found = []
     for part in patterns.check_one_line(text, "--when-prompt words").split(","):
-        words = " ".join(part.split())
+        words = patterns.check_secret_free(" ".join(part.split()))
         if words and words.lower() not in (w.lower() for w in found):
             found.append(words)
     if not found:

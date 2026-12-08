@@ -42,6 +42,8 @@ class PatternsAreNeverRedactedTest(ProjectTest):
             ("--when-command", r"deploy --token=\S+"),
             ("--paths", "dist/assets/index-4f9a8b2c7d1e6f3a9b0c5d2e8f7a1b3c.js"),
             ("--paths", "src/api/**,dist/assets/index-4f9a8b2c7d1e6f3a9b0c5d2e8f7a1b3c.js"),
+            ("--when-prompt", "release,q8Xr2Lw9Zt4Mv7Ns1Pk6Hj3Fd5Gb0YcE"),
+            ("--when-prompt", "the api key is Abc123xyz"),
         ]
         for flag, value in cases:
             with self.subTest(flag=flag, value=value):
