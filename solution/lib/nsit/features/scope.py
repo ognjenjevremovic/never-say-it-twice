@@ -19,9 +19,8 @@ SCOPE_DIR = RULE_FILE.with_suffix("")
 SLUG_LIMIT = 48
 
 PROTOCOL = (
-    "A rule for some folders adds --paths 'src/api/**[,glob]'; one about a command adds "
-    "--when-command '<python regex>'; one about a kind of task adds --when-prompt 'release[,words]'. "
-    "Such a rule loads or comes up only there."
+    "Scoped rules add --paths 'src/api/**' (those folders only), --when-command '\\bmigrate\\b' "
+    "(before that command) or --when-prompt 'release' (next to such a task)."
 )
 
 
