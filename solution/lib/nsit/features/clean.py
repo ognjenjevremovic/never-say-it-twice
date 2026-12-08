@@ -276,8 +276,13 @@ def size_notice(ctx):
 
 
 def replaces_words(rule: dict):
+    """`replaces r1, a line of CLAUDE.md`: the rendered line names what it replaced."""
     ids = rule.get("replaces")
-    return f"replaces {', '.join(ids)}" if isinstance(ids, list) and ids else None
+    words = [str(i) for i in ids] if isinstance(ids, list) else []
+    lines = (rule.get("source") or {}).get("replaced_lines")
+    files = sorted({str(x.get("file")) for x in lines if isinstance(x, dict)} if isinstance(lines, list) else ())
+    words += [f"a line of {f}" for f in files]
+    return f"replaces {', '.join(words)}" if words else None
 
 
 def register():

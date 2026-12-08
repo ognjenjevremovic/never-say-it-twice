@@ -180,6 +180,7 @@ class ReplacesLineTest(CleanTest):
         self.assertEqual(event["detail"], "CLAUDE.md:3: Use yarn for everything.")
         self.assertEqual(rule["source"]["replaced_lines"], [{"file": "CLAUDE.md", "line": 3}])
         self.assertEqual(self.rendered_ids(), ["r1"])
+        self.assertIn("replaces a line of CLAUDE.md) [r1]", self.rule_file.read_text())
 
     def test_a_removed_line_takes_one_blank_line_it_leaves_doubled(self):
         path = self.write("AGENTS.md", "# Agents\n\nUse yarn for everything.\n\nKeep it short.\r\n")
