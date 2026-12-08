@@ -9,4 +9,6 @@ def main(argv: list) -> int:
         from . import dispatch
 
         return dispatch.run(argv[1] if len(argv) > 1 else "", sys.stdin)
-    return 0
+    from . import cli
+
+    return cli.run(argv)

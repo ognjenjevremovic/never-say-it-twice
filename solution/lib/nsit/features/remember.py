@@ -1,0 +1,73 @@
+"""`nsit remember`: keep a decision with who, when, why and where it came from."""
+from __future__ import annotations
+
+import os
+import subprocess
+
+from .. import ledger, render
+from ..persist import redact_all
+from ..cli import required_text
+from ..registry import command, rule_options
+
+
+def git_user(project) -> str | None:
+    try:
+        out = subprocess.run(["git", "-C", str(project.root), "config", "user.name"],
+                             capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    name = out.stdout.strip()
+    return name if out.returncode == 0 and name else None
+
+
+def session_id() -> str | None:
+    return os.environ.get("NSIT_SESSION_ID") or None
+
+
+def add_rule_arguments(parser) -> None:
+    """The options every rule-writing command shares: --by, --quote and those features register."""
+    parser.add_argument("--by", metavar="WHO", help="who said or agreed it (default: git user.name)")
+    parser.add_argument("--quote", metavar="WORDS", help="the person's own words")
+    for flag, help_text, _apply, kwargs in rule_options():
+        parser.add_argument(flag, help=help_text, **kwargs)
+
+
+def apply_rule_options(rule: dict, args) -> None:
+    for flag, _help, apply, kwargs in rule_options():
+        value = getattr(args, kwargs.get("dest") or flag.lstrip("-").replace("-", "_"), None)
+        if value is not None:
+            apply(rule, value)
+
+
+def configure(parser) -> None:
+    parser.add_argument("text", metavar="RULE", help="the rule, as one sentence")
+    parser.add_argument("--why", required=True, metavar="REASON",
+                        help="the reason given, or 'reason not given'")
+    add_rule_arguments(parser)
+
+
+def keep(project, kind: str, args, source: dict) -> int:
+    text = required_text(args.text, "the rule text")
+    why = required_text(args.why, "--why")
+    by = (args.by or "").strip() or git_user(project) or "the person"
+    with ledger.transaction(project) as data:
+        rule = ledger.new_rule(data, kind, text, why, by, source)
+        apply_rule_options(rule, args)
+        saved = redact_all(rule)
+    render.render(project, ledger.load(project))
+    target = render.file_for(project, saved)
+    where = project.rel(target) if target else project.rel(project.ledger)
+    print(f"Kept {saved['id']} in {where}:")
+    print(render.rule_line(saved))
+    return 0
+
+
+def run(args, project) -> int:
+    quote = (args.quote or "").strip()
+    source = {"type": "chat", "session": session_id(),
+              "quote": ledger.cap(quote, ledger.TEXT_LIMIT) if quote else None}
+    return keep(project, "decision", args, source)
+
+
+def register():
+    command("remember", "keep a decision, preference, convention, name or correction", configure, run)
