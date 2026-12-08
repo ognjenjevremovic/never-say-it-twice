@@ -61,6 +61,31 @@ TABLE = [
     ("", NONE),
     # mixed: a question beside a statement
     ("From now on use pnpm. Is that clear?", D),
+    # questions never read as decisions, even with a dot or a file name in them
+    ("Should we always pin v1.2?", NONE),
+    ("Do we always need to rebuild after editing setup.py?", NONE),
+    ("Is package.json always regenerated?", NONE),
+    ("Why does the build never finish on node 18.x?", NONE),
+    ("What do we use instead of jest", NONE),
+    ("how do we always end up here", NONE),
+    ("Which branch do we use for releases", NONE),
+    ("Could you never mind that", NONE),
+    ("Does the lockfile ever change", NONE),
+    ("Are we still using npm?", R),
+    # a decision with a dot inside it is still one sentence
+    ("Never edit config.yaml by hand.", D),
+    ("Always run make test.v2 first", D),
+    # repeats fire in questions too
+    ("How many times do I have to tell you?", R),
+    ("Why are you still using npm?", R),
+    ("I told you, didn't I?", R),
+    ("why do you keep using npm?", R),
+    # a decision followed by a tag question is a decision
+    ("we use pnpm now, right?", D),
+    ("From now on use pnpm, ok?", D),
+    ("Never edit config.yaml, right?", D),
+    ("We decided on tabs, didn't we?", D),
+    ("Should we always use tabs, right?", NONE),
 ]
 
 

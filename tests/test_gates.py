@@ -110,6 +110,14 @@ class DecisionStopTest(GateTest):
         self.prompt("And we use vitest")
         self.assertEqual(self.stop().json()["decision"], "block")
 
+    def test_a_question_naming_a_file_gets_no_nudge_and_no_gate(self):
+        self.assertEqual(self.prompt("Do we always need to rebuild after editing setup.py?").out, "")
+        self.assertEqual(self.stop().out, "")
+
+    def test_an_exasperated_question_gets_the_repeat_line_but_no_gate(self):
+        self.assertIn(REPEAT_NUDGE, self.context(self.prompt("Why are you still using npm?")))
+        self.assertEqual(self.stop().out, "")
+
     def test_stop_after_a_plain_prompt_answers_nothing(self):
         self.prompt("From now on use pnpm")
         self.prompt("Fix the login bug")
