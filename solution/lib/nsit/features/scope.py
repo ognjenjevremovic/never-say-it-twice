@@ -26,8 +26,34 @@ def _globs_type(text: str) -> list:
         raise argparse.ArgumentTypeError(str(exc))
 
 
+def _regex_type(text: str) -> str:
+    text = text.strip()
+    if not text:
+        raise argparse.ArgumentTypeError("the regular expression must not be empty")
+    try:
+        re.compile(text)
+    except re.error as exc:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a valid Python regular expression: {exc}")
+    return text
+
+
+def _words_type(text: str) -> list:
+    found = []
+    for part in text.split(","):
+        words = " ".join(part.split())
+        if words and words.lower() not in (w.lower() for w in found):
+            found.append(words)
+    if not found:
+        raise argparse.ArgumentTypeError("at least one word or phrase is needed")
+    return found
+
+
+def _scope(rule: dict, field: str) -> list:
+    return list((rule.get("scope") or {}).get(field) or [])
+
+
 def _paths(rule: dict) -> list:
-    return list((rule.get("scope") or {}).get("paths") or [])
+    return _scope(rule, "paths")
 
 
 def _key(paths: list) -> tuple:
@@ -86,16 +112,29 @@ def locate(project: Project, rule: dict):
 
 
 def describe(rule: dict) -> str | None:
-    paths = _paths(rule)
-    return f"Applies to: {', '.join(paths)}." if paths else None
+    parts = []
+    if _paths(rule):
+        parts.append(f"Applies to: {', '.join(_paths(rule))}.")
+    if _scope(rule, "commands"):
+        parts.append("Applies before commands matching "
+                     + " or ".join(f"`{c}`" for c in _scope(rule, "commands")) + ".")
+    if _scope(rule, "prompts"):
+        parts.append("Applies to tasks about: " + ", ".join(f'"{p}"' for p in _scope(rule, "prompts")) + ".")
+    return " ".join(parts) or None
 
 
-def _set_paths(rule: dict, value: list) -> None:
-    rule["scope"]["paths"] = value
+def _setter(field: str):
+    def apply(rule: dict, value) -> None:
+        rule["scope"][field] = value if isinstance(value, list) else [value]
+    return apply
 
 
 def register():
     rule_option("--paths", "only in these folders: 'glob[,glob…]', relative to the project root",
-                _set_paths, metavar="GLOBS", type=_globs_type)
+                _setter("paths"), metavar="GLOBS", type=_globs_type)
+    rule_option("--when-command", "surface the rule before the first matching Bash command (a Python regex)",
+                _setter("commands"), metavar="REGEX", type=_regex_type)
+    rule_option("--when-prompt", "surface the rule next to a prompt with these words: 'word[,word…]'",
+                _setter("prompts"), metavar="WORDS", type=_words_type)
     rule_sentence(describe)
     rule_files(render_folder_files, locate)
