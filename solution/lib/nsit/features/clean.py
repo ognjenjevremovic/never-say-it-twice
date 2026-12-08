@@ -126,7 +126,7 @@ def _line_targets(project, args, text: str) -> list:
     targets, seen = [], set()
     for spec in specs:
         file, sep, number = spec.rpartition(":")
-        if not sep or not file or not number.isdigit() or int(number) < 1:
+        if not sep or not file or not re.fullmatch(r"[0-9]+", number) or int(number) < 1:
             raise _line_error(args, spec, "give <file>:<line>, such as CLAUDE.md:12")
         for base in (str(project.root), root):
             if os.path.isabs(file) and file.startswith(base.rstrip(os.sep) + os.sep):

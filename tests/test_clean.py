@@ -278,7 +278,8 @@ class ReplacesLineTest(CleanTest):
         self.assertEqual(self.remember("Write tests next to the code they cover").code, 0)
         own = ".claude/rules/never-say-it-twice.md"
         before = {p: p.read_bytes() for p in (claude, self.ledger_path, self.rule_file, outside)}
-        for spec in ("README.md:1", f"{own}:5", "CLAUDE.md:0", "CLAUDE.md:99", "CLAUDE.md:x", "CLAUDE.md",
+        for spec in ("README.md:1", f"{own}:5", "CLAUDE.md:0", "CLAUDE.md:99", "CLAUDE.md:x", "CLAUDE.md", "CLAUDE.md:\u00b2",
+                     "CLAUDE.md:\u0663", "CLAUDE.md:+3", "CLAUDE.md: 3",
                      "../CLAUDE.md:1", f"{outside}:1", "docs/CLAUDE.md:1", "missing.md:1"):
             with self.subTest(spec):
                 r = self.remember("Use pnpm, not yarn", "--replaces-line", "CLAUDE.md:3", "--replaces-line", spec)
