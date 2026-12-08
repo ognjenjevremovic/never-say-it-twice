@@ -63,3 +63,54 @@ class PromptSignalTest(GateTest):
         self.prompt("From now on use pnpm")
         self.prompt("Fix the login bug")
         self.assertNotIn("signal", self.session())
+
+
+class DecisionStopTest(GateTest):
+    def stop(self, active: bool = False, sid: str = "sess-1"):
+        r = self.hook("stop", {"session_id": sid, "hook_event_name": "Stop", "stop_hook_active": active})
+        self.assertEqual(r.code, 0, r)
+        return r
+
+    def approved(self, command: str) -> str:
+        r = self.hook("pre-tool-use", self.bash_event(command))
+        return r.json()["hookSpecificOutput"]["updatedInput"]["command"]
+
+    def ran(self, command: str):
+        r = self.hook("post-tool-use", {"tool_name": "Bash", "tool_input": {"command": command},
+                                        "tool_response": {"stdout": "Kept r1", "stderr": ""}})
+        self.assertEqual(r.code, 0, r)
+
+    def test_stop_after_an_unrecorded_decision_blocks_once_with_the_excerpt(self):
+        self.prompt("From now on use pnpm, the lockfile is pnpm's. " + "y" * 200)
+        answer = self.stop().json()
+        self.assertEqual(answer["decision"], "block")
+        excerpt = self.session().get("signal", {}).get("excerpt") or ""
+        self.assertIn(
+            "This turn's message looked like a decision or correction (\"From now on use pnpm, the lockfile "
+            "is pnpm's. yyy", answer["reason"])
+        self.assertIn("\") and nothing was recorded. Record it with nsit remember, or say in one line why "
+                      "there is nothing to keep.", answer["reason"])
+        quoted = answer["reason"].split('("', 1)[1].split('")', 1)[0]
+        self.assertLessEqual(len(quoted), 120)
+        self.assertEqual(excerpt, "")
+        self.assertEqual(self.stop().out, "")
+
+    def test_stop_while_a_stop_hook_is_active_answers_nothing(self):
+        self.prompt("From now on use pnpm")
+        self.assertEqual(self.stop(active=True).out, "")
+
+    def test_stop_after_a_recording_in_the_turn_answers_nothing(self):
+        self.prompt("From now on use pnpm")
+        self.ran(self.approved("nsit remember 'Use pnpm' --why 'reason not given'"))
+        self.assertEqual(self.stop().out, "")
+
+    def test_a_recording_in_an_earlier_turn_does_not_count(self):
+        self.prompt("From now on use pnpm")
+        self.ran(self.approved("nsit remember 'Use pnpm' --why 'reason not given'"))
+        self.prompt("And we use vitest")
+        self.assertEqual(self.stop().json()["decision"], "block")
+
+    def test_stop_after_a_plain_prompt_answers_nothing(self):
+        self.prompt("From now on use pnpm")
+        self.prompt("Fix the login bug")
+        self.assertEqual(self.stop().out, "")
