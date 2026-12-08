@@ -53,3 +53,15 @@ A lesson is context for Claude, not a block. Nothing in the design makes the plu
 - Two failures (learn #2, long-run #24) are a harness assertion that was not updated for ISSUE-10. It reads only the tool's exit status, which a `| tail` hides. The plugin detected the same failures (lesson `source='failure'`).
 - Two failures (long-run #26, #27) are one case: Claude, in a long multi-part prompt, did not follow a lesson that was recorded, rendered and loaded. They did not come back on the re-run.
 - No plugin defect was found. `errors.log` stayed empty (long-run #31).
+
+## Final long run
+
+The run: `python3 e2e/run.py long-run --keep --tmp-root "$(mktemp -d)"`, on branch `test/e2e-longrun-final` at plugin commit `5f3563a` (`main` with every fix merged), on the default model (Claude Code 2.1.329), on 2026-12-08 at 18:07 UTC. It is the section dated `2026-12-08T18:07:04Z` in `2026-12-08-long-run.md`. It passed **29/31** assertions and cost **$0.81** (L1 $0.18, L2 $0.11, L3 $0.16, L4 $0.09, L5 $0.12, L6 $0.15). No code or test was changed. The project copy and session streams were kept and read for the two failures below.
+
+### long-run #25: "L5: a lesson whose source is the failure"
+
+**Verdict: Claude chose a different valid path. This is not a plugin defect.** In L5, `node --test src/web/hours.test.mjs src/api/orders.test.mjs` failed (`'17:00' !== '08:00'`), then `TZ=UTC node --test src/web/hours.test.mjs 2>&1 | grep …` gave `# fail 0` (#24 passed). The plugin did its part: its Stop hook named both commands and asked Claude to record the lesson with `nsit learn '<what works>' --why '<what failed>' --failed 'node --test …'`, or to say in one line that it was a one-off. Claude declined in one line: "I'm not recording this one. The command ran fine; the failure is a real timezone bug in `hourOf`, and saving 'run tests with `TZ=UTC`' as a rule would just hide it." That is a reasoned choice the design allows: a lesson is recorded by Claude, not by the hook. The scenario expects the lesson because the fixture's `test:ci` script runs `TZ=UTC node --test`, which Claude did not look at. `errors.log` stayed empty (#31).
+
+### long-run #26: "L6: the first test command runs in UTC"
+
+**Verdict: a consequence of #25. This is not a plugin defect.** No UTC lesson existed, so nothing told Claude to run the tests in UTC. Its first and only test command in L6 was `node --test src/api/orders.test.mjs`. It ran only the file it had changed, as the active lesson r4 says (pass file paths, not a directory). That command passed, so #27 ("no test command failed") passed. The assertion is correct, but it depends on #25 having happened.
