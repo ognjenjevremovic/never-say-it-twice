@@ -74,7 +74,7 @@ Options for `remember` and `learn` (`update` takes the scope, end and enforcemen
 | Option | Effect |
 |---|---|
 | `--why REASON` | The reason given, or `'reason not given'` (required) |
-| `--by WHO`, `--quote WORDS` | Who said it (default: git `user.name`); their own words |
+| `--by WHO`, `--quote WORDS` | Who said it (default: git `user.name`; for `learn`, `Claude`, or `Claude (learned from a failed command)` when the lesson explains a failure); their own words |
 | `--until CONDITION` | `merged:<branch>`, `tag:<glob>`, `version:>=x.y.z`, `date:YYYY-MM-DD`, `exists:<path>`, `gone:<path>`, `commit:<text>`; anything else stays as text and is retired by hand |
 | `--paths GLOBS` | Only in these folders, e.g. `'src/api/**'` |
 | `--when-command REGEX`, `--when-prompt WORDS` | Shown before a matching Bash command, or next to a prompt with these words |

@@ -26,12 +26,15 @@ def session_id() -> str | None:
     return os.environ.get("NSIT_SESSION_ID") or None
 
 
-def add_rule_arguments(parser, recording: bool = True) -> None:
+BY_HELP = "who said or agreed it (default: git user.name)"
+
+
+def add_rule_arguments(parser, recording: bool = True, by_help: str = BY_HELP) -> None:
     """The options every rule-writing command shares: --by, --quote and those features register.
 
     Recording commands (`remember`, `learn`) also take the options of the checks a new rule passes.
     """
-    parser.add_argument("--by", metavar="WHO", help="who said or agreed it (default: git user.name)")
+    parser.add_argument("--by", metavar="WHO", help=by_help)
     parser.add_argument("--quote", metavar="WORDS", help="the person's own words")
     for flag, help_text, _apply, kwargs in rule_options():
         parser.add_argument(flag, help=help_text, **kwargs)

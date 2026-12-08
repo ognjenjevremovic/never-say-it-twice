@@ -235,7 +235,16 @@ class LearnTest(FailureTest):
         self.assertEqual(r.code, 0, r)
         rule = self.ledger()["rules"][0]
         self.assertEqual(rule["source"], {"type": "chat", "session": None})
+        self.assertEqual(rule["by"], "Claude")
         self.assertIn("## Learned from failures", self.rule_file.read_text())
+        self.assertIn("(Claude, ", self.rule_file.read_text())
+
+    def test_learn_help_states_its_own_default_for_by(self):
+        lines = self.nsit("help").out.splitlines()
+        learn = lines.index(next(l for l in lines if l.startswith("nsit learn ")))
+        by = next(l for l in lines[learn:] if l.strip().startswith("--by WHO"))
+        self.assertIn("default: Claude", by)
+        self.assertIn("learned from a failed command", by)
 
     def test_learn_needs_text_and_why(self):
         for args in (("Use pnpm",), ("  ", "--why", "x"), ()):

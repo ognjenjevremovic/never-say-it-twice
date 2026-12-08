@@ -211,7 +211,8 @@ def repeated_failures(ctx):
         for f in shown)}
 
 
-LEARNED_BY = "Claude (learned from a failed command)"
+LEARNED_BY = "Claude"
+LEARNED_FROM_FAILURE_BY = "Claude (learned from a failed command)"
 
 
 def configure_learn(parser) -> None:
@@ -220,7 +221,8 @@ def configure_learn(parser) -> None:
                         help="what failed, and how it failed")
     parser.add_argument("--failed", metavar="COMMAND",
                         help="the command that failed, as it ran (default: the one the lesson's words name)")
-    remember.add_rule_arguments(parser)
+    remember.add_rule_arguments(parser, by_help=(
+        f"who learned it (default: {LEARNED_BY}; {LEARNED_FROM_FAILURE_BY!r} when it explains a failed command)"))
 
 
 def _candidates(data: dict) -> tuple:
@@ -289,7 +291,7 @@ def run_learn(args, project) -> int:
     if (args.quote or "").strip():
         source["quote"] = args.quote.strip()
     if not (args.by or "").strip():
-        args.by = LEARNED_BY
+        args.by = LEARNED_FROM_FAILURE_BY if failure is not None else LEARNED_BY
     code = remember.keep(project, "lesson", args, source)
     if code == 0 and sid:
         learned = failure["key"] if failure else None
