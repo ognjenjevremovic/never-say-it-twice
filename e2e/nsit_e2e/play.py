@@ -198,8 +198,8 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def new_root(name: str) -> Path:
-    return Path(tempfile.mkdtemp(prefix=f"nsit-e2e-{name}-")).resolve()
+def new_root(name: str, tmp_root: Optional[Path] = None) -> Path:
+    return Path(tempfile.mkdtemp(prefix=f"nsit-e2e-{name}-", dir=None if tmp_root is None else str(tmp_root))).resolve()
 
 
 def describe(scenario: Scenario, model: Optional[str]) -> str:

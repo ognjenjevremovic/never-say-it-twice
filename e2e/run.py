@@ -4,6 +4,7 @@
     e2e/run.py --dry-run              print every scenario's plan; calls nothing
     e2e/run.py remember               run one scenario (several names allowed; none means all)
     e2e/run.py remember --keep        keep the temporary project copy and the session streams
+    e2e/run.py remember --tmp-root D  make the temporary project copy inside folder D
 
 Prints a PASS/FAIL table per scenario and appends it to e2e/results/<UTC date>-<scenario>.md.
 Exits 1 when any assertion fails, 2 on a usage error.
@@ -14,6 +15,7 @@ import argparse
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from nsit_e2e import play, report
@@ -33,7 +35,11 @@ def parse(argv):
     parser.add_argument("--timeout", type=int, default=900, help="seconds per claude session (default 900)")
     parser.add_argument("--results-dir", type=Path, default=REPO / "e2e" / "results",
                         help="where the dated results files go (default e2e/results)")
+    parser.add_argument("--tmp-root", type=Path, default=Path(tempfile.gettempdir()),
+                        help="existing folder the temporary project copy goes in (default: the system temp folder)")
     args = parser.parse_args(argv)
+    if not args.tmp_root.is_dir():
+        parser.error(f"--tmp-root {args.tmp_root} is not an existing folder")
     unknown = [n for n in args.scenarios if n not in BY_NAME]
     if unknown:
         parser.error(f"unknown scenario {', '.join(unknown)}; choose from {', '.join(BY_NAME)}")
@@ -49,7 +55,7 @@ def version(argv) -> str:
 
 def run_one(scenario: play.Scenario, args) -> bool:
     started = play.utc_now()
-    root = play.new_root(scenario.name)
+    root = play.new_root(scenario.name, args.tmp_root)
     player = play.Player(scenario, args.model, args.timeout)
     try:
         rows = player.play(root, started.strftime("%Y-%m-%d"))
