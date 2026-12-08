@@ -30,6 +30,34 @@ class GateTest(ProjectTest):
     def context(self, r) -> str:
         return r.json()["hookSpecificOutput"]["additionalContext"] if r.out.strip() else ""
 
+    def stop(self, active: bool = False, sid: str = "sess-1"):
+        r = self.hook("stop", {"session_id": sid, "hook_event_name": "Stop", "stop_hook_active": active})
+        self.assertEqual(r.code, 0, r)
+        return r
+
+    def approved(self, command: str) -> str:
+        r = self.hook("pre-tool-use", self.bash_event(command))
+        return r.json()["hookSpecificOutput"]["updatedInput"]["command"]
+
+    def ran(self, command: str):
+        r = self.hook("post-tool-use", {"tool_name": "Bash", "tool_input": {"command": command},
+                                        "tool_response": {"stdout": "Kept r1", "stderr": ""}})
+        self.assertEqual(r.code, 0, r)
+
+    def command_fails(self, command: str, error: str = "Exit code 1\nnpm ERR! missing script: test"):
+        r = self.hook("post-tool-use-failure", {"hook_event_name": "PostToolUseFailure", "tool_name": "Bash",
+                                                "tool_input": {"command": command}, "error": error})
+        self.assertEqual(r.code, 0, r)
+
+    def fail_then_fix(self):
+        self.prompt("Run the tests")
+        self.command_fails("npm test")
+        self.ran("pnpm test")
+
+    PAIR = ("`npm test` failed (npm ERR! missing script: test) and `pnpm test` then worked. If that is how "
+            "this project works, record it with nsit learn '<what works>' --why '<what failed>' --failed "
+            "'npm test'; if it was a one-off, say so in one line.")
+
 
 class PromptSignalTest(GateTest):
     def test_a_decision_prompt_gets_the_nudge(self):
@@ -66,20 +94,6 @@ class PromptSignalTest(GateTest):
 
 
 class DecisionStopTest(GateTest):
-    def stop(self, active: bool = False, sid: str = "sess-1"):
-        r = self.hook("stop", {"session_id": sid, "hook_event_name": "Stop", "stop_hook_active": active})
-        self.assertEqual(r.code, 0, r)
-        return r
-
-    def approved(self, command: str) -> str:
-        r = self.hook("pre-tool-use", self.bash_event(command))
-        return r.json()["hookSpecificOutput"]["updatedInput"]["command"]
-
-    def ran(self, command: str):
-        r = self.hook("post-tool-use", {"tool_name": "Bash", "tool_input": {"command": command},
-                                        "tool_response": {"stdout": "Kept r1", "stderr": ""}})
-        self.assertEqual(r.code, 0, r)
-
     def test_stop_after_an_unrecorded_decision_blocks_once_with_the_excerpt(self):
         self.prompt("From now on use pnpm, the lockfile is pnpm's. " + "y" * 200)
         answer = self.stop().json()
@@ -124,26 +138,12 @@ class DecisionStopTest(GateTest):
         self.assertEqual(self.stop().out, "")
 
 
-class LessonStopTest(DecisionStopTest):
-    def command_fails(self, command: str, error: str = "Exit code 1\nnpm ERR! missing script: test"):
-        r = self.hook("post-tool-use-failure", {"hook_event_name": "PostToolUseFailure", "tool_name": "Bash",
-                                                "tool_input": {"command": command}, "error": error})
-        self.assertEqual(r.code, 0, r)
-
-    def fail_then_fix(self):
-        self.prompt("Run the tests")
-        self.command_fails("npm test")
-        self.ran("pnpm test")
-
-    PAIR = ("`npm test` failed (npm ERR! missing script: test) and `pnpm test` then worked. If that is how "
-            "this project works, record it with nsit learn '<what works>' --why '<what failed>' --failed "
-            "'npm test'; if it was a one-off, say so in one line.")
-
+class LessonStopTest(GateTest):
     def test_stop_with_a_pending_lesson_blocks_once_with_the_pair(self):
         self.fail_then_fix()
         answer = self.stop().json()
         self.assertEqual((answer["decision"], answer["reason"]), ("block", self.PAIR))
-        self.assertEqual(self.session().get("pending_lessons"), [])
+        self.assertEqual(self.session()["asked_lessons"], [self.session()["pending_lessons"][0]["key"]])
         self.assertEqual(self.stop().out, "")
         self.prompt("Thanks")
         self.assertEqual(self.stop().out, "")
@@ -189,3 +189,42 @@ class LessonStopTest(DecisionStopTest):
         self.assertEqual(r.code, 0, r)
         (rule,) = self.ledger()["rules"]
         self.assertEqual((rule["source"]["type"], rule["source"]["command"]), ("failure", "npm test"))
+
+
+class LongCommandLessonTest(GateTest):
+    LONG_FAILED = "npm test -- --reporter=verbose " + " ".join(f"src/module_{i:02}.test.js" for i in range(20))
+    LONG_FIXED = "pnpm test -- --reporter=verbose " + " ".join(f"src/module_{i:02}.test.js" for i in range(20))
+
+    def long_fail_then_fix(self):
+        self.assertGreater(len(self.LONG_FAILED), 200)
+        self.prompt("Run the tests")
+        self.command_fails(self.LONG_FAILED)
+        self.ran(self.LONG_FIXED)
+
+    def test_a_command_too_long_to_name_is_not_offered_as_failed(self):
+        self.long_fail_then_fix()
+        reason = self.stop().json()["reason"]
+        self.assertIn("failed (npm ERR! missing script: test) and `pnpm test", reason)
+        self.assertIn("record it with nsit learn '<what works>' --why '<what failed>'; if it was a one-off",
+                      reason)
+        self.assertNotIn("--failed", reason)
+
+    def test_the_lesson_still_attaches_to_its_failure_without_failed(self):
+        self.long_fail_then_fix()
+        self.stop()
+        r = self.nsit("learn", "Use pnpm test with the reporter flag", "--why", "npm test has no test script",
+                      env={"NSIT_SESSION_ID": "sess-1"})
+        self.assertEqual(r.code, 0, r)
+        (rule,) = self.ledger()["rules"]
+        self.assertEqual(rule["source"]["type"], "failure", rule["source"])
+        self.assertTrue(rule["source"]["command"].startswith("npm test -- --reporter=verbose"))
+
+    def test_every_offered_failed_command_is_accepted_by_learn(self):
+        failed = "npm test -- --grep 'it works'"
+        self.prompt("Run the tests")
+        self.command_fails(failed)
+        self.ran("pnpm test -- --grep 'it works'")
+        self.assertIn("--failed 'npm test -- --grep '\"'\"'it works'\"'\"''", self.stop().json()["reason"])
+        r = self.nsit("learn", "Use pnpm test", "--why", "no test script", "--failed", failed,
+                      env={"NSIT_SESSION_ID": "sess-1"})
+        self.assertEqual(r.code, 0, r)

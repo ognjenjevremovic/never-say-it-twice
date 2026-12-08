@@ -5,12 +5,14 @@ Session state this feature keeps (`nsit.state`):
   is the redacted prompt, at most 120 characters. A prompt with no signal removes it.
 - `learned_turn`: the last turn in which `nsit learn` succeeded. (`recorded_turn`, from the session
   feature, counts every recording subcommand; the lesson gate wants `learn` only.)
+- `asked_lessons`: `[key]` of the pending lessons the Stop gate already asked about. They stay in the
+  failures feature's `pending_lessons`, so `nsit learn` can still tie a lesson to its failure.
 """
 from __future__ import annotations
 
 import shlex
 
-from .. import guard, ledger, signals, state
+from .. import guard, ledger, patterns, signals, state
 from ..registry import on
 from . import failures
 
@@ -67,14 +69,33 @@ def note_learn(ctx):
     return None
 
 
-def _lesson_reasons(project, session_id, data: dict) -> list:
+def _lesson_key(lesson: dict) -> str:
+    return failures.key_of(lesson, "key", "failed")
+
+
+def _nameable(lesson: dict) -> bool:
+    """Would `nsit learn --failed <the shown command>` find this failure? Not when the shown text was
+    capped, or holds a character --failed refuses."""
+    failed = lesson.get("failed") or ""
+    try:
+        patterns.check_one_line(failed)
+    except ValueError:
+        return False
+    return bool(failed.strip()) and failures.command_key(failed) == _lesson_key(lesson)
+
+
+def _lesson_reason(lesson: dict) -> str:
+    named = f" --failed {shlex.quote(lesson.get('failed') or '')}" if _nameable(lesson) else ""
+    return (f"`{lesson.get('failed')}` failed ({lesson.get('signature')}) and `{lesson.get('fixed')}` then worked. "
+            "If that is how this project works, record it with nsit learn '<what works>' --why '<what failed>'"
+            f"{named}; if it was a one-off, say so in one line.")
+
+
+def _lesson_reasons(lessons: list, data: dict) -> list:
     if data.get("learned_turn") == int(data.get("turn") or 0):
         return []
-    # --failed keeps the lesson tied to its failure after the gate empties the pending lessons.
-    return [f"`{p.get('failed')}` failed ({p.get('signature')}) and `{p.get('fixed')}` then worked. If that is "
-            "how this project works, record it with nsit learn '<what works>' --why '<what failed>' "
-            f"--failed {shlex.quote(p.get('failed') or '')}; if it was a one-off, say so in one line."
-            for p in failures.pending_lessons(project, session_id)]
+    asked = set(data.get("asked_lessons") or [])
+    return [_lesson_reason(l) for l in lessons if _lesson_key(l) not in asked]
 
 
 def gate(ctx):
@@ -82,12 +103,17 @@ def gate(ctx):
     if ctx.event.get("stop_hook_active") or not ctx.session_id:
         return None
     data = state.load(ctx.project, ctx.session_id)
+    lessons = failures.pending_lessons(ctx.project, ctx.session_id)
     reasons = [r for r in (_decision_reason(data),) if r]
-    reasons += _lesson_reasons(ctx.project, ctx.session_id, data)
+    reasons += _lesson_reasons(lessons, data)
     if not reasons:
         return None
-    state.update(ctx.project, ctx.session_id, lambda d: d.pop("signal", None))
-    failures.clear_pending_lessons(ctx.project, ctx.session_id)
+
+    def change(d):
+        d.pop("signal", None)
+        d["asked_lessons"] = [_lesson_key(l) for l in lessons]
+
+    state.update(ctx.project, ctx.session_id, change)
     return {"block": "\n\n".join(reasons)}
 
 
