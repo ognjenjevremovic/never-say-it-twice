@@ -3,6 +3,9 @@
 `parse` turns the text into `{kind, value, text}`; `baseline` adds what the condition is measured
 from (the `HEAD` commit, the tags that already match); `check(project, rule)` returns the evidence when
 the rule's condition is met, or None. Nothing here writes.
+
+Evidence is the short sha, the tag, the version or the condition's own value, never a commit message:
+it reaches Claude's context, and a commit subject is text anyone with a pull request can write.
 """
 from __future__ import annotations
 
@@ -129,13 +132,13 @@ def _merged(project: Project, until: dict):
         sha, _, subject = line.partition("\t")
         lowered = subject.lower()
         if "merge" in lowered and branch.lower() in lowered:
-            return f"merge commit {sha}: {subject.strip()}"
+            return f"merge commit {sha} names branch {branch}"
     return None
 
 
 def _tag(project: Project, until: dict):
     new = [t for t in _matching_tags(project, until["value"]) if t not in (until.get("tags") or [])]
-    return f"tag {new[0]} was created" if new else None
+    return f"tag {new[0][:80]} was created" if new else None
 
 
 def _commit(project: Project, until: dict):
@@ -200,7 +203,7 @@ def _version(project: Project, until: dict):
     have = _numbers(found[0]) if found else None
     if have is None or not _COMPARE[op](have, _numbers(wanted)):
         return None
-    return f"version {found[0]} in {found[1]}"
+    return f"version {'.'.join(map(str, have))} in {found[1]}"
 
 
 def _date(project: Project, until: dict):

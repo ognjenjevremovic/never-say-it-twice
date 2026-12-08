@@ -132,7 +132,7 @@ class ConditionTableTest(GitProjectTest):
         self.git("merge", "-q", "--no-ff", "-m", "Merge pull request #12 from ada/Redesign", "redesign")
         self.git("branch", "-D", "redesign")
         merge = self.git("rev-parse", "--short", "HEAD")
-        self.assertMet(rid, f"merge commit {merge}: Merge pull request #12 from ada/Redesign")
+        self.assertMet(rid, f"merge commit {merge} names branch redesign")
 
     def test_a_merge_subject_before_the_rule_does_not_count(self):
         self.commit("Merge branch 'redesign'")
