@@ -135,7 +135,7 @@ Layout: `solution/` is the plugin (manifest, `hooks/hooks.json`, `bin/nsit`, the
 
 ## Demo video
 
-TBD
+https://www.youtube.com/watch?v=8ZeeEqoSbFw
 
 ## License
 
