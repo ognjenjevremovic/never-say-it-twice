@@ -2,7 +2,7 @@
 
 Each module in `nsit.features` defines `register()`, which calls `on(...)` for hook events,
 `command(...)` for CLI subcommands, `rule_option(...)` / `rule_words(...)` / `rule_sentence(...)` to extend
-rules and `rule_files(...)` to render rules into files of their own.
+rules, `rule_files(...)` to render rules into files of their own and `rule_check(...)` to vet a new rule.
 Shared files stay unchanged when a feature is added: a new module is enough.
 """
 from __future__ import annotations
@@ -27,6 +27,7 @@ _rule_options: list = []
 _rule_words: list = []
 _rule_sentences: list = []
 _rule_files: list = []
+_rule_checks: list = []
 _loaded = False
 
 
@@ -103,6 +104,22 @@ def rule_files(render: Callable, locate: Callable) -> None:
 def rule_file_functions() -> list:
     load_features()
     return list(_rule_files)
+
+
+def rule_check(check: Callable, *options: tuple) -> None:
+    """Vet every new rule in the record step `remember` and `learn` share, inside the ledger transaction.
+
+    `check(project, data, rule, args)` runs after `rule` is built and added to `data`. It may change `data`,
+    raise `cli.UsageError` (exit 2) or `cli.Refused` (exit 3) to store nothing, and returns lines to print
+    or None; when it takes `rule` back out of `data["rules"]`, no rule is added. `options` are
+    `(flag, help, argparse kwargs)` that only recording commands take.
+    """
+    _rule_checks.append((check, options))
+
+
+def rule_check_functions() -> list:
+    load_features()
+    return list(_rule_checks)
 
 
 def load_features() -> None:

@@ -83,7 +83,9 @@ class ConditionTableTest(GitProjectTest):
     """Each condition kind, met and unmet, read back through `nsit check`."""
 
     def remember(self, condition: str) -> str:
-        r = self.nsit("remember", "Rule for " + condition, "--why", "x", "--until", condition)
+        # A number per rule: rules differing only in punctuation would be one rule, confirmed again.
+        self.count = getattr(self, "count", 0) + 1
+        r = self.nsit("remember", f"Rule {self.count} for {condition}", "--why", "x", "--until", condition)
         self.assertEqual(r.code, 0, r)
         return self.ledger()["rules"][-1]["id"]
 

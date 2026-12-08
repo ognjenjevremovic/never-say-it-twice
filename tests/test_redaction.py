@@ -38,7 +38,7 @@ class RedactionTest(ProjectTest):
     def test_secrets_never_reach_a_written_file_and_the_cli_says_so(self):
         for name, secret in SECRETS.items():
             with self.subTest(name):
-                r = self.nsit("remember", f"Connect with {secret} on staging",
+                r = self.nsit("remember", f"Connect the {name} service with {secret} on staging",
                               "--why", f"ops said {secret}", "--quote", f"use {secret}",
                               env={"NSIT_SESSION_ID": "s1"})
                 self.assertEqual(r.code, 0, r)
@@ -48,8 +48,8 @@ class RedactionTest(ProjectTest):
                 self.assert_clean(name)
 
     def test_secret_straddling_the_300_character_cap(self):
-        fill = "x " * 144 + "y"  # each secret starts at character 290 and crosses 300
-        for name in ("github token", "aws id", "anthropic key"):
+        for letter, name in zip("xqz", ("github token", "aws id", "anthropic key")):
+            fill = f"{letter} " * 144 + "y"  # each secret starts at character 290 and crosses 300
             with self.subTest(name):
                 secret = SECRETS[name]
                 r = self.nsit("remember", f"{fill} {secret}", "--why", f"{fill} {secret}",
