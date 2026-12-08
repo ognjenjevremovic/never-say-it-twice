@@ -161,6 +161,7 @@ class DecisionStopTest(GateTest):
             ("Keep the feature flag off until the migration is done.", True, False),
             ("Use Vitest instead of Jest in this project.", True, False),
             ("Don't touch billing.py until the audit is finished.", True, False),
+            ("We never got the email from the API.", True, False),
         ]
         for n, (text, nudged, armed) in enumerate(table):
             with self.subTest(text):

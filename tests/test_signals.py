@@ -145,6 +145,16 @@ STRONG = [
     ("Run it again", False),
     ("Keep the feature flag off until the migration is done.", False),
     ("Use pnpm instead of npm here.", False),
+    # complaints and reports, not orders (REVIEW-11 N7)
+    ("You always break the build when you touch this.", False),
+    ("You never forget the changelog, thanks.", False),
+    ("We never got the email from the API.", False),
+    ("We always used yarn before the migration.", False),
+    ("No more than 3 retries in this loop please.", False),
+    ("We never commit to main.", True),
+    ("You always run the linter first.", True),
+    ("We never need a lockfile bump for docs.", True),
+    ("No more default exports.", True),
 ]
 
 

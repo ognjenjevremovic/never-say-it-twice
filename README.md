@@ -105,7 +105,7 @@ Commit `memory.json` and the files under `.claude/rules/`. A teammate without th
 
 ## Limits and known trade-offs
 
-- A false positive of the Stop gate costs one short extra turn.
+- A false positive of the Stop gate costs one short extra turn. Only decisions said outright arm it; a decision mentioned in passing ("we decided on Redis last week") still does.
 - Showing a scoped rule before the first matching action costs one retried tool call per rule per session.
 - A block pattern Claude writes can over-block. Every block says how to update or retire the rule.
 - When a block and a scoped-rule reminder hit the same call, only the block is shown, and the scoped rule counts as shown.

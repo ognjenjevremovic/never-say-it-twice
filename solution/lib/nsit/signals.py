@@ -36,13 +36,16 @@ _STRONG = re.compile(
     r"\b(?:"
     r"from now on|going forward|from here on"
     r"|we decided|we agreed|let's agree|the rule is|remember (?:that|to)"
-    r"|don't ever|do not ever|stop (?:using|doing|running)|no more"
+    r"|don't ever|do not ever|stop (?:using|doing|running)|no more(?! than)"
     r")\b",
     re.IGNORECASE,
 )
 _NOT_A_VERB = (
     r"the|a|an|this|that|these|those|it|its|my|our|your|their|so|too|very|been|was|is|are|were|be|mind"
     r"|ever|again|in|on|at|for|with|of|to|when|if|and|or|but|not|happens|fails|works|returns|seems|gets|has|had"
+    # a complaint or a report, not an order: "you always break the build", "we never got the email"
+    r"|break|breaks|forget|forgets|got|did|saw|heard|knew|found|went|came|made|took|gave|told|said|thought"
+    r"|(?!(?:need|feed|seed|proceed|succeed|exceed|embed|speed)\b)[a-z]+ed"
 )
 # `always`/`never` and then a verb, where an order starts: a sentence or clause start, or after we/you.
 _ORDER = re.compile(
