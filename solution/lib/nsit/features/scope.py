@@ -11,7 +11,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from .. import globs, persist, render
+from .. import globs, patterns, persist, render
 from ..paths import RULE_FILE, Project
 from ..registry import on, rule_files, rule_option, rule_sentence
 
@@ -26,7 +26,7 @@ PROTOCOL = (
 
 def _globs_type(text: str) -> list:
     try:
-        return globs.parse(text)
+        return [patterns.check_secret_free(g) for g in globs.parse(text)]
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc))
 
@@ -39,7 +39,10 @@ def _regex_type(text: str) -> str:
         re.compile(text)
     except re.error as exc:
         raise argparse.ArgumentTypeError(f"{text!r} is not a valid Python regular expression: {exc}")
-    return text
+    try:
+        return patterns.check_secret_free(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc))
 
 
 def _words_type(text: str) -> list:
