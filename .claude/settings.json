@@ -3,7 +3,19 @@
     "allow": [
       "Write(/.worklog/**)",
       "Edit(/.worklog/**)",
-      "Bash(date -u:*)"
+      "Bash(date -u:*)",
+      "Bash(scripts/test:*)",
+      "Bash(python3 -m unittest:*)",
+      "Bash(shellcheck:*)",
+      "Bash(claude plugin validate:*)",
+      "Bash(./check)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)"
     ]
   }
 }
