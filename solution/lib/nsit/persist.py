@@ -1,10 +1,12 @@
 """The only way the plugin writes files: redacted, atomic, inside the project."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import tempfile
 import traceback
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -84,6 +86,18 @@ def ensure_state(project: Project) -> Path:
     if not ignore.exists():
         write_text(project, ignore, "*\n")
     return state
+
+
+@contextmanager
+def locked(project: Project, name: str):
+    """Hold an exclusive `fcntl` lock on `state/<name>` for a read-modify-write."""
+    path = _inside(project, ensure_state(project) / name)
+    with open(path, "a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def utc_now() -> str:
