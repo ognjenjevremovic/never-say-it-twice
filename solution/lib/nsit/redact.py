@@ -7,10 +7,11 @@ MARK = "[redacted]"
 
 # Matched from the keyword on, with a bounded suffix, so the scan stays linear and a long prefix
 # (`SOME_SERVICE_..._PASSWORD`) is simply left in place.
-_SECRET_KEY = (
-    r"(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|"
-    r"client[_-]?secret)[\w.-]{0,80}?|(?<![\w.-])auth(?:orization)?"
+_SECRET_WORD = (
+    r"(?:password|passwd|pwd|passphrase|secret|token|api[ _-]?key|apikey|access[ _-]?key|private[ _-]?key|"
+    r"client[ _-]?secret)[\w.-]{0,80}?"
 )
+_SECRET_KEY = _SECRET_WORD + r"|(?<![\w.-])auth(?:orization)?"
 
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----")
 _PEM_END = re.compile(r"-----END [A-Z ]{0,40}PRIVATE KEY-----")
@@ -43,14 +44,18 @@ _PATTERNS = [
     ), MARK),
 ]
 
-# `key: value` / `key=value` where the key names a secret. A value never starts at a quote or
-# whitespace: a quoted value starts after its opening quote and runs to the matching quote or line end.
-_KEY_VALUE = re.compile(
-    r"(?i)(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)(?!\[redacted\])"
+# A value never starts at a quote or whitespace: a quoted value starts after its opening quote and runs
+# to the matching quote or line end.
+_VALUE = (
+    r"(?!\[redacted\])"
     r"(?:(\")[^\S\n]*[^\s\"][^\"\n]*"
     r"|(')[^\S\n]*[^\s'][^'\n]*"
     r"|(?:(?:basic|bearer|token)[^\S\n]+)?[^\s\"',;][^\s,;]*)"
 )
+# `key: value` / `key=value` where the key names a secret.
+_KEY_VALUE = re.compile(r"(?i)(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)" + _VALUE)
+# The same said in words: "the password is …", "the tokens were …".
+_SAID_VALUE = re.compile(r"(?i)(" + _SECRET_WORD + r")([^\S\n]+(?:is|are|was|were)[^\S\n]+)" + _VALUE)
 
 
 def _redact_value(m) -> str:
@@ -114,4 +119,5 @@ def redact(text: str) -> str:
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     text = _KEY_VALUE.sub(_redact_value, text)
+    text = _SAID_VALUE.sub(_redact_value, text)
     return _CANDIDATE.sub(_redact_random, text)

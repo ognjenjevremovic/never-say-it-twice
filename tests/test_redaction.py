@@ -161,3 +161,44 @@ class RedactionTest(ProjectTest):
         r = self.nsit("remember", text, "--why", "CI runs the same command")
         self.assertEqual(self.ledger()["rules"][0]["text"], text)
         self.assertNotIn("looked like a secret", r.out)
+
+
+class SecretSaidInWordsTest(ProjectTest):
+    """A secret said in plain words ("the password is X") is redacted like `password=X`."""
+
+    VALUE = "Xk7" + "pLm2q"
+
+    def assert_nowhere(self, value: str):
+        for path in self.written_files():
+            self.assertNotIn(value, path.read_text(encoding="utf-8"), path)
+
+    def test_a_password_in_the_prompt_never_reaches_the_default_quote(self):
+        prompt = (f"From now on always use this for deploys: the database password is {self.VALUE} "
+                  "because staging needs it")
+        self.hook("user-prompt-submit", {"session_id": "sess-1", "prompt": prompt})
+        r = self.nsit("remember", "Deploy with the staging DB.", "--why", "reason not given",
+                      env={"NSIT_SESSION_ID": "sess-1"})
+        self.assertEqual(r.code, 0, r)
+        self.assertIn("password is [redacted]", self.ledger()["rules"][0]["source"]["quote"])
+        self.assertIn("password is [redacted]", self.rule_file.read_text(encoding="utf-8"))
+        self.assertTrue((self.state_dir / "sessions" / "sess-1.json").is_file())
+        self.assert_nowhere(self.VALUE)
+
+    def test_every_secret_word_and_separator(self):
+        keys = ("password", "passwd", "pwd", "passphrase", "secret", "token", "api key", "api-key",
+                "apikey", "access key", "private key", "client secret", "Password", "API key")
+        separators = (" is ", " are ", " was ", ": ", " : ", "=", " = ")
+        for n, key in enumerate(keys):
+            for m, separator in enumerate(separators):
+                value = f"Qz{n}w{m}" + "Rt8v"
+                with self.subTest(key=key, separator=separator):
+                    self.hook("user-prompt-submit", {"session_id": "sess-1",
+                                                     "prompt": f"note that the {key}{separator}{value} for staging"})
+                    self.assert_nowhere(value)
+                    self.assertIn("[redacted] for staging", self.ledger_path.parent.joinpath(
+                        "state", "sessions", "sess-1.json").read_text(encoding="utf-8"))
+
+    def test_ordinary_words_after_other_nouns_are_kept(self):
+        text = "The build is green and the cache key is stable; the author is Grace"
+        self.nsit("remember", text, "--why", "x")
+        self.assertEqual(self.ledger()["rules"][0]["text"], text)
