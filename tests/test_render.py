@@ -40,3 +40,30 @@ class RenderTest(ProjectTest):
         self.assertNotIn("[r2]", text)
         self.assertNotIn("[r3]", text)
         self.assertLess(text.index("[r1]"), text.index("[r5]"))
+
+
+class RenderUnderTheLedgerLockTest(ProjectTest):
+    def test_rendering_waits_for_a_writer_holding_the_ledger_lock(self):
+        import fcntl
+        import subprocess
+        import time
+
+        from tests.support import base_env, NSIT
+
+        self.nsit("remember", "Use pnpm", "--why", "lockfile")
+        self.rule_file.unlink()
+        with open(self.state_dir / "memory.lock", "a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            proc = subprocess.Popen([str(NSIT), "hook", "session-start"], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    env=base_env(CLAUDE_PROJECT_DIR=str(self.root)))
+            proc.stdin.write(b'{"session_id": "s"}')
+            proc.stdin.close()
+            time.sleep(1.0)
+            written_while_locked = self.rule_file.exists()
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        proc.wait(timeout=30)
+        proc.stdout.close()
+        proc.stderr.close()
+        self.assertFalse(written_while_locked)
+        self.assertTrue(self.rule_file.exists())

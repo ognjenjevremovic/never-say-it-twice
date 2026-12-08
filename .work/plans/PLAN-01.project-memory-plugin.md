@@ -63,8 +63,28 @@ Each issue goes through TDD, a self-review, an independent review, remediation, 
 
 ## Progress log
 
-Updated as work lands.
+Updated as work lands. Times are UTC, 2026-12-08.
 
 | Issue | Branch | State |
 |---|---|---|
-| 01 | `feat/01-foundation` | not started |
+| 01 Foundation | `feat/01-foundation` | Built 08:45. Review REVIEW-01: changes required (C1 JSON corruption by redaction, I1 cap-before-redact, I2 regex speed, M1–M6). Remediation in progress, plus decided changes: handler isolation, locked session state, recorded-turn marker after success, protocol says run `nsit` alone, one Python start per hook. |
+| 02 Scope | `feat/02-scope` | Built 08:43. REVIEW-02: changes required (I1 redaction rewrites patterns, I2 lost surfaced ids under parallel hooks). Waits for 01 to merge. |
+| 03 End conditions, staleness | `feat/03-end-conditions` | Building since 09:05 |
+| 04 Enforcement | `feat/04-enforcement` | Built 08:43. REVIEW-04: changes required (invalid glob fails open, redaction rewrites patterns, braces refused, symlink bypass). Waits for 01 to merge. |
+| 05 Failures | `feat/05-failures` | Building since 09:05 |
+| 06 Clean | | Next, after 03 (it adds a scanner check) |
+| 07 Capture gates | | After 05 |
+| 08 Proof and hand-in | | After 07 |
+| 09 Integration and protocol | | Added at 09:00; after 02–07 merge |
+
+### Decisions taken during delivery
+- **Every hook handler is isolated:** one failing feature never silences the others. This was the REVIEW-01 Q2 question; it changes ISSUE-01's all-or-nothing contract on purpose.
+- **Approvals run the plugin's own binary by absolute path and skip `dangerouslyDisableSandbox` calls** (REVIEW-01 Q1).
+- **Patterns (globs, regexes) are validated, never redacted.** A pattern that redaction would change is refused, with exit 2 and a message (REVIEW-02 I1, REVIEW-04 I-2). Silently rewriting a pattern leaves a rule that looks scoped or enforced but is not.
+- **Feature branches merge `main` into themselves and resolve conflicts in their own remediation sessions;** the final merge into `main` is then conflict-free.
+
+### Open items to close before hand-in
+- [ ] Add the delivery decisions above to `docs/decisions.md` once ISSUE-01 is on `main` (its remediation also edits that file).
+- [ ] Protocol consolidation (ISSUE-09): one text that names every option that exists.
+- [ ] The issue files are missing on branches cut before they reached `main`; every merge brings them in.
+- [ ] README, the demo script and the e2e results (ISSUE-08). `./check` must be green, and the work-log entries must be checked for private details before the push.

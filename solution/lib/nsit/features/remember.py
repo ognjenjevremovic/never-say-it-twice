@@ -13,7 +13,7 @@ from ..registry import command, rule_options
 def git_user(project) -> str | None:
     try:
         out = subprocess.run(["git", "-C", str(project.root), "config", "user.name"],
-                             capture_output=True, text=True, timeout=5)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     name = out.stdout.strip()
@@ -47,17 +47,25 @@ def configure(parser) -> None:
 
 
 def keep(project, kind: str, args, source: dict) -> int:
-    text = required_text(args.text, "the rule text")
-    why = required_text(args.why, "--why")
-    by = (args.by or "").strip() or git_user(project) or "the person"
+    """Store a rule. Every input is redacted before it is capped, so no secret is cut in half."""
+    given = {
+        "text": required_text(args.text, "the rule text"),
+        "why": required_text(args.why, "--why"),
+        "by": (args.by or "").strip() or git_user(project) or "the person",
+        "source": source,
+    }
+    clean = redact_all(given)
+    redacted = clean != given
+    source = dict(clean["source"])
+    if source.get("quote"):
+        source["quote"] = ledger.cap(source["quote"], ledger.TEXT_LIMIT)
     with ledger.transaction(project) as data:
-        rule = ledger.new_rule(data, kind, text, why, by, source)
+        rule = ledger.new_rule(data, kind, clean["text"], clean["why"], clean["by"], source)
         apply_rule_options(rule, args)
         saved = redact_all(rule)
-        redacted = saved != rule
+        redacted = redacted or saved != rule
         rule.clear()
         rule.update(saved)
-    render.render(project, ledger.load(project))
     target = render.file_for(project, saved)
     where = project.rel(target) if target else project.rel(project.ledger)
     print(f"Kept {saved['id']} in {where}:")
@@ -70,10 +78,8 @@ def keep(project, kind: str, args, source: dict) -> int:
 
 def run(args, project) -> int:
     sid = session_id()
-    quote = (args.quote or "").strip() or state.load(project, sid).get("prompt") or ""
-    source = {"type": "chat", "session": sid,
-              "quote": ledger.cap(quote, ledger.TEXT_LIMIT) if quote else None}
-    return keep(project, "decision", args, source)
+    quote = (args.quote or "").strip() or state.load(project, sid).get("prompt") or None
+    return keep(project, "decision", args, {"type": "chat", "session": sid, "quote": quote})
 
 
 def register():

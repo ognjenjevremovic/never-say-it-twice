@@ -1,10 +1,12 @@
 """The only way the plugin writes files: redacted, atomic, inside the project."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import tempfile
 import traceback
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -36,9 +38,8 @@ def _inside(project: Project, path: Path) -> Path:
     return path
 
 
-def write_text(project: Project, path: Path, text: str) -> bool:
-    """Atomically write redacted text. Returns False when the file already held exactly that."""
-    text = redact(text)
+def _write_atomic(project: Project, path: Path, text: str) -> bool:
+    """Write text as is, atomically. Returns False when the file already held exactly that."""
     path = _inside(project, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -60,8 +61,14 @@ def write_text(project: Project, path: Path, text: str) -> bool:
     return True
 
 
+def write_text(project: Project, path: Path, text: str) -> bool:
+    """Atomically write redacted text. Returns False when the file already held exactly that."""
+    return _write_atomic(project, path, redact(text))
+
+
 def write_json(project: Project, path: Path, data) -> bool:
-    return write_text(project, path, json.dumps(redact_all(data), indent=2, ensure_ascii=False) + "\n")
+    """Atomically write JSON whose string values are redacted; the serialized text is not rescanned."""
+    return _write_atomic(project, path, json.dumps(redact_all(data), indent=2, ensure_ascii=False) + "\n")
 
 
 def remove(project: Project, path: Path) -> bool:
@@ -79,6 +86,18 @@ def ensure_state(project: Project) -> Path:
     if not ignore.exists():
         write_text(project, ignore, "*\n")
     return state
+
+
+@contextmanager
+def locked(project: Project, name: str):
+    """Hold an exclusive `fcntl` lock on `state/<name>` for a read-modify-write."""
+    path = _inside(project, ensure_state(project) / name)
+    with open(path, "a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def utc_now() -> str:

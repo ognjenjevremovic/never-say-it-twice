@@ -51,6 +51,7 @@ class ProjectTest(unittest.TestCase):
     """Each test gets a fresh git project with a known user.name."""
 
     git_user = "Ada Lovelace"
+    binary = NSIT
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="nsit-test-")).resolve()
@@ -96,7 +97,7 @@ class ProjectTest(unittest.TestCase):
             run_env.update(env)
             run_env = {k: v for k, v in run_env.items() if v is not None}
         proc = subprocess.run(
-            [str(NSIT), *args],
+            [str(self.binary), *args],
             cwd=str(cwd or self.root),
             env=run_env,
             input=stdin,
