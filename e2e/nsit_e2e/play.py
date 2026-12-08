@@ -56,9 +56,17 @@ class Scenario:
     checks: List[Check] = field(default_factory=list)
 
 
+# "The person accepts every change": ordinary development commands run without asking.
+# Never nsit: the plugin must keep approving its own commands, which is what the scenarios test.
+ALLOWED_TOOLS = ["Bash(node:*)", "Bash(npm:*)", "Bash(pnpm:*)", "Bash(yarn:*)", "Bash(npx:*)",
+                 "Bash(git:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(make:*)"]
+
+
 def claude_argv(prompt: str, settings: Path, model: Optional[str]) -> List[str]:
+    # --allowedTools takes many values: one comma-joined value, then another flag, so it cannot take the prompt.
     argv = ["claude", "-p", "--output-format", "stream-json", "--verbose",
             "--setting-sources", "project,local", "--plugin-dir", str(SOLUTION),
+            "--allowedTools", ",".join(ALLOWED_TOOLS),
             "--permission-mode", "acceptEdits", "--settings", str(settings)]
     if model:
         argv += ["--model", model]
@@ -87,8 +95,11 @@ def load_instructions(log: Path, labels_by_session: Dict[str, str]) -> List[dict
             event = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(event, dict) or not isinstance(event.get("file_path"), str):
+            continue
         if not event.get("session"):
-            event["session"] = labels_by_session.get(event.get("session_id"))
+            session_id = event.get("session_id")
+            event["session"] = labels_by_session.get(session_id) if isinstance(session_id, str) else None
         events.append(event)
     return events
 
@@ -126,15 +137,17 @@ def _step_ok(label: str):
 
 
 class Player:
-    def __init__(self, scenario: Scenario, model: Optional[str], timeout: int, log=sys.stderr):
+    def __init__(self, scenario: Scenario, model: Optional[str], timeout: int, log=None):
         self.scenario = scenario
         self.model = model
         self.timeout = timeout
         self.log = log
         self.run: Optional[Run] = None
+        self.rows: List[Row] = []  # the rows so far, kept when a later step raises
+        self.at = "setup"  # the step being played, for a crash row's When
 
     def say(self, text: str) -> None:
-        print(f"[{self.scenario.name}] {text}", file=self.log, flush=True)
+        print(f"[{self.scenario.name}] {text}", file=self.log or sys.stderr, flush=True)
 
     def play(self, root: Path, today: str) -> List[Row]:
         project = setup_project(root)
@@ -144,14 +157,15 @@ class Player:
         settings = write_settings(logs, instructions)
         run = self.run = Run(project, today)
         checks = implicit_checks(self.scenario) + list(self.scenario.checks)
-        rows: List[Row] = []
         for step in self.scenario.steps:
+            self.at = step.label
             self.do(step, run, logs, settings)
             run.instructions = load_instructions(
                 instructions, {t.session_id: label for label, t in run.sessions.items() if t.session_id})
-            rows += evaluate(run, [c for c in checks if c.after == step.label], step.label)
-        rows += evaluate(run, [c for c in checks if c.after is None], "end")
-        return rows
+            self.rows += evaluate(run, [c for c in checks if c.after == step.label], step.label)
+        self.at = "end"
+        self.rows += evaluate(run, [c for c in checks if c.after is None], "end")
+        return self.rows
 
     def do(self, step: Step, run: Run, logs: Path, settings: Path) -> None:
         if isinstance(step, Claude):

@@ -84,5 +84,51 @@ class StreamParseTest(unittest.TestCase):
         self.assertFalse(t.finished)
 
 
+ODD = "\n".join([
+    line({"type": "system", "subtype": "status", "message": "Compacting conversation", "session_id": "odd-1"}),
+    line({"type": "assistant", "message": "plain text, not an object"}),
+    line({"type": "assistant", "message": {"content": "a string, not a list of blocks"}}),
+    line({"type": "assistant", "message": {"content": ["a bare string block", 7, None,
+                                                       {"type": "text", "text": None},
+                                                       {"type": "tool_use", "id": None, "name": 3, "input": "x"}]}}),
+    line({"type": "user", "message": "a string user message"}),
+    line({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": ["t1"]}]}}),
+    line({"type": "user", "message": None}),
+    line(["a", "list"]),
+    line("a json string"),
+    line(42),
+    line({"type": None, "session_id": 9}),
+    assistant(tool_use("t1", "Bash", command="node --test")),
+    tool_result("t1", [{"type": "text", "text": "ok"}, "stray", {"text": 5}]),
+    line({"type": "result", "subtype": "success", "is_error": False, "result": ["not", "a", "string"],
+          "total_cost_usd": "lots", "permission_denials": ["t1", None, {"tool_use_id": "t1"}]}),
+])
+
+
+class OddShapesTest(unittest.TestCase):
+    """Claude Code emits events whose shape the parser does not know; it skips them and never crashes."""
+
+    def setUp(self):
+        self.t = parse_stream(ODD)
+
+    def test_unknown_shapes_are_skipped_and_known_ones_still_read(self):
+        self.assertEqual(self.t.session_id, "odd-1")
+        self.assertEqual([(c.id, c.name) for c in self.t.tool_calls], [("", ""), ("t1", "Bash")])
+        self.assertEqual(self.t.tool_calls[1].output, "ok")
+        self.assertTrue(self.t.tool_calls[1].ok)
+        self.assertTrue(self.t.finished)
+
+    def test_tool_inputs_are_always_dicts_and_texts_always_strings(self):
+        self.assertEqual(self.t.tool_calls[0].input, {})
+        self.assertTrue(all(isinstance(x, str) for x in self.t.texts))
+        self.assertIsInstance(self.t.result, str)
+        self.assertEqual(self.t.cost_usd, 0.0)
+        self.assertEqual(self.t.denied_ids, {"t1"})
+
+    def test_a_bash_call_without_a_string_command_is_not_listed_as_a_command(self):
+        t = parse_stream(assistant(tool_use("b1", "Bash", command=["rm", "-rf"]), tool_use("b2", "Bash")))
+        self.assertEqual(t.bash(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

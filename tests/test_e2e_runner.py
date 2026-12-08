@@ -7,8 +7,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import importlib.util
+import io
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from tests.support import REPO
 
@@ -17,6 +21,9 @@ from nsit_e2e import play, report  # noqa: E402
 from nsit_e2e.scenarios import SCENARIOS  # noqa: E402
 
 RUN_PY = REPO / "e2e" / "run.py"
+_spec = importlib.util.spec_from_file_location("e2e_run", str(RUN_PY))
+e2e_run = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(e2e_run)
 ISSUE_JOBS = ["Remember", "Ends by itself", "Stale instruction", "Only where it belongs",
               "Learn from failure", "Clean", "Blocked when broken", "Long run"]
 
@@ -90,6 +97,15 @@ class LogHookTest(TempDirTest):
         events = play.load_instructions(log, {"abc": "S3"})
         self.assertEqual(events, [{"session_id": "abc", "file_path": "/p/x.md", "session": "S3"}])
 
+    def test_log_lines_of_other_shapes_are_skipped(self):
+        log = self.tmp / "instructions.jsonl"
+        odd = ['"a string"', "[1, 2]", "null", json.dumps({"session_id": ["abc"], "file_path": "/p/y.md"}),
+               json.dumps({"session": "S1", "file_path": 7}), json.dumps({"session": "S1", "file_path": "/p/z.md"})]
+        log.write_text("\n".join(odd) + "\n")
+        events = play.load_instructions(log, {"abc": "S3"})
+        self.assertEqual(events, [{"session_id": ["abc"], "file_path": "/p/y.md", "session": None},
+                                  {"session": "S1", "file_path": "/p/z.md"}])
+
 
 class ClaudeCommandTest(unittest.TestCase):
     def test_runs_like_try_plugin_with_the_runner_settings(self):
@@ -104,6 +120,18 @@ class ClaudeCommandTest(unittest.TestCase):
         self.assertEqual(argv[-1], "Do it.")
         self.assertNotIn("--model", argv)
         self.assertIn("--model", play.claude_argv("x", Path("/s"), model="sonnet"))
+
+    def test_allows_ordinary_development_commands_but_not_nsit(self):
+        argv = play.claude_argv("Do it.", Path("/s"), model=None)
+        at = argv.index("--allowedTools")
+        allowed = argv[at + 1].split(",")
+        self.assertEqual(allowed, ["Bash(node:*)", "Bash(npm:*)", "Bash(pnpm:*)", "Bash(yarn:*)", "Bash(npx:*)",
+                                   "Bash(git:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(make:*)"])
+        self.assertTrue(argv[at + 2].startswith("--"), "the variadic list must end before the prompt")
+        self.assertEqual([t for t in allowed if "nsit" in t], [], "the plugin must keep approving its own commands")
+        self.assertEqual(argv.count("--allowedTools") + argv.count("--allowed-tools"), 1)
+        self.assertNotIn("dangerously", " ".join(argv))
+        self.assertIn("--permission-mode acceptEdits", " ".join(argv))
 
     def test_environment_leaves_out_the_callers_claude_setup(self):
         env = play.claude_env({"PATH": "/bin", "CLAUDE_CODE_PLUGIN_DIRS": "/x", "CLAUDECODE": "1",
@@ -141,6 +169,7 @@ class CliTest(TempDirTest):
         self.assertIn("--setting-sources project,local", proc.stdout)
         self.assertIn("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", proc.stdout)
         self.assertIn("pnpm add zod", proc.stdout)
+        self.assertIn("--allowedTools 'Bash(node:*),", proc.stdout)
 
     def test_cleanup_refuses_targets_outside_the_tests_own_folder(self):
         for outside in (self.tmp.parent, self.tmp, Path(tempfile.gettempdir())):
@@ -179,6 +208,45 @@ class CliTest(TempDirTest):
                                 capture_output=True, text=True).stdout.strip()
         self.assertEqual(branch, "main")
         self.assertTrue((root / "project" / "src" / "api" / "orders.mjs").is_file())
+
+
+class ScenarioCrashTest(TempDirTest):
+    """An exception inside one scenario is that scenario's failure; the batch goes on."""
+
+    def test_a_crashing_scenario_is_a_fail_row_and_the_next_scenario_still_runs(self):
+        boom = play.Scenario("boom", "Boom", [play.Shell("first", "true"), play.Shell("explode", "true")])
+        fine = play.Scenario("fine", "Fine", [play.Shell("ok", "true")])
+        real_do = play.Player.do
+
+        def do(player, step, *rest):
+            if step.label == "explode":
+                raise AttributeError("'str' object has no attribute 'get'")
+            return real_do(player, step, *rest)
+
+        out, err = io.StringIO(), io.StringIO()
+        results = self.tmp / "results"
+        with mock.patch.dict(e2e_run.BY_NAME, {"boom": boom, "fine": fine}, clear=True), \
+                mock.patch.object(play.Player, "do", do), redirect_stdout(out), redirect_stderr(err):
+            code = e2e_run.main(["boom", "fine", "--results-dir", str(results), "--tmp-root", str(self.tmp)])
+        self.assertEqual(code, 1)
+        boom_report = (results / f"{play.utc_now():%Y-%m-%d}-boom.md").read_text()
+        self.assertIn("| PASS | exit 0", boom_report)
+        self.assertRegex(boom_report, r"\| explode \| scenario ran to the end \| FAIL \| "
+                                      r"AttributeError: 'str' object has no attribute 'get'")
+        fine_report = (results / f"{play.utc_now():%Y-%m-%d}-fine.md").read_text()
+        self.assertIn("1/1 assertions passed", fine_report)
+        self.assertIn("Traceback", err.getvalue())
+
+    def test_a_scenario_that_fails_before_any_step_is_still_reported(self):
+        lone = play.Scenario("lone", "Lone", [play.Shell("ok", "true")])
+        out = io.StringIO()
+        with mock.patch.dict(e2e_run.BY_NAME, {"lone": lone}, clear=True), \
+                mock.patch.object(play, "setup_project", side_effect=OSError("no git")), \
+                redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = e2e_run.main(["lone", "--results-dir", str(self.tmp / "r"), "--tmp-root", str(self.tmp)])
+        self.assertEqual(code, 1)
+        self.assertIn("| setup | scenario ran to the end | FAIL | OSError: no git |", out.getvalue())
+        self.assertIn("Sessions: none", out.getvalue())
 
 
 if __name__ == "__main__":

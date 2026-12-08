@@ -33,7 +33,8 @@ Other options: `--timeout SECONDS` per claude session (default 900), `--results-
 1. Copies `e2e/template/` (a plain-Node ESM shop, nothing to install) to a new temporary folder, runs `git init -b main` and commits it as `E2E Owner`.
 2. Plays the scenario's steps in order:
    - **claude sessions**: each one is a separate run in the copy, started the way `./try-plugin` starts Claude:
-     `claude -p --output-format stream-json --verbose --setting-sources project,local --plugin-dir <absolute solution> --permission-mode acceptEdits --settings <runner settings>`.
+     `claude -p --output-format stream-json --verbose --setting-sources project,local --plugin-dir <absolute solution> --allowedTools 'Bash(node:*),Bash(npm:*),Bash(pnpm:*),Bash(yarn:*),Bash(npx:*),Bash(git:*),Bash(ls:*),Bash(cat:*),Bash(make:*)' --permission-mode acceptEdits --settings <runner settings>`.
+     The scenarios assume the person accepts every change. In `-p` mode, `acceptEdits` alone would deny `node --test` and `git` ("This command requires approval"), so `--allowedTools` allows ordinary development commands only. `nsit` is deliberately not on that list: the plugin must keep approving its own commands, and that is part of what the scenarios test.
      The environment has `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `ENABLE_CLAUDEAI_MCP_SERVERS=false`. `CLAUDE_CODE_PLUGIN_DIRS` and the caller's other `CLAUDE*` variables are removed, except where the login lives.
    - **harness steps**: shell commands such as merging a `redesign` branch, or editing a file before a session.
    - **nsit steps**: `nsit check`, with its output kept for the checks.
