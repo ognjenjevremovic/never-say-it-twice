@@ -23,16 +23,17 @@ _PATTERNS = [
 ]
 
 # `key: value` / `key=value` where the key names a secret. A value never starts at a quote or
-# whitespace: a quoted value is matched after its opening quote, up to the same closing quote.
+# whitespace: a quoted value starts after its opening quote and runs to the matching quote or line end.
 _KEY_VALUE = re.compile(
     r"(?i)\b(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)(?!\[redacted\])"
-    r"(?:([\"'])([^\s\"'][^\"'\n]{0,200}?)(?=\3)"
-    r"|((?:basic|bearer|token)[^\S\n]+)?([^\s\"',;]+))"
+    r"(?:(\")[^\S\n]*[^\s\"][^\"\n]*"
+    r"|(')[^\S\n]*[^\s'][^'\n]*"
+    r"|(?:(?:basic|bearer|token)[^\S\n]+)?[^\s\"',;][^\s,;]*)"
 )
 
 
 def _redact_value(m) -> str:
-    key, separator, opening_quote = m.group(1), m.group(2), m.group(3) or ""
+    key, separator, opening_quote = m.group(1), m.group(2), m.group(3) or m.group(4) or ""
     return f"{key}{separator}{opening_quote}{MARK}"
 
 

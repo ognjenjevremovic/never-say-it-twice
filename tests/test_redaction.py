@@ -73,6 +73,22 @@ class RedactionTest(ProjectTest):
                 self.assertNotIn(value, stored)
                 self.assertIsNone(re.search(CHECK_SECRET_RE, stored))
 
+    def test_quoted_values_of_any_shape(self):
+        cases = {
+            'pass' + 'word: "it\'s mine ok"': ["it's", "mine ok"],
+            "secret = \" spaced value\"": ["spaced value"],
+            'api_key="' + "long passphrase " * 16 + '"': ["passphrase"],
+            "token=abc\"def123": ["abc", "def123"],
+            "pwd: 'no closing quote here": ["closing quote"],
+        }
+        for text, leaks in cases.items():
+            with self.subTest(text):
+                self.nsit("remember", f"Use {text}", "--why", "x")
+                stored = self.ledger()["rules"][-1]["text"]
+                for leak in leaks:
+                    self.assertNotIn(leak, stored)
+                self.assertIn("[redacted]", stored)
+
     def test_long_high_entropy_strings(self):
         blob = "q8Xr2Lw9Zt4Mv7Ns1Pk6Hj3Fd5Gb0YcE"  # 32 chars, letters and digits
         hexed = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
