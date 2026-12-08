@@ -112,27 +112,41 @@ def _range(until: dict) -> str:
     return f"{base}..HEAD" if base else "HEAD"
 
 
+def _merge_sources(branch: str) -> list:
+    """Default merge subjects (git, GitHub, GitLab) that name `branch` as what was merged."""
+    b = re.escape(branch)
+    into = r"(?: into '?(?P<into>[^'\s]+)'?)?$"
+    return [re.compile(p, re.I) for p in (
+        rf"^merge branch '{b}'(?: of \S+)?{into}",
+        rf"^merge remote-tracking branch '[^'/\s]+/{b}'{into}",
+        rf"^merge pull request #\d+ from [^/\s]+/{b}(?:\s|$)",
+    )]
+
+
 def _merged(project: Project, until: dict):
     branch = until["value"]
     base = until.get("baseline")
     current = (_git(project, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
-    if current != branch:
-        for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
-            tip = _git(project, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
-            if not tip:
-                continue
-            tip = tip.strip()
-            if _git(project, "merge-base", "--is-ancestor", tip, "HEAD") is None:
-                continue
-            new = _git(project, "rev-list", "--count", f"{base}..{tip}" if base else tip)
-            if new and int(new.strip() or 0) > 0:
-                return f"branch {branch} ({tip[:7]}) is merged into HEAD"
-    log = _git(project, "log", "--format=%h%x09%s", _range(until)) or ""
+    if current == branch:
+        return None  # on the branch itself, its own commits and merges say nothing about it being merged
+    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+        tip = _git(project, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
+        if not tip:
+            continue
+        tip = tip.strip()
+        if _git(project, "merge-base", "--is-ancestor", tip, "HEAD") is None:
+            continue
+        new = _git(project, "rev-list", "--count", f"{base}..{tip}" if base else tip)
+        if new and int(new.strip() or 0) > 0:
+            return f"branch {branch} ({tip[:7]}) is merged into HEAD"
+    sources = _merge_sources(branch)
+    log = _git(project, "log", "--merges", "--format=%h%x09%s", _range(until)) or ""
     for line in log.splitlines():
         sha, _, subject = line.partition("\t")
-        lowered = subject.lower()
-        if "merge" in lowered and branch.lower() in lowered:
-            return f"merge commit {sha} names branch {branch}"
+        for source in sources:
+            m = source.match(subject.strip())
+            if m and (m.groupdict().get("into") or "").lower() != branch.lower():
+                return f"merge commit {sha} names branch {branch}"
     return None
 
 

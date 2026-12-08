@@ -79,8 +79,8 @@ class UntilOptionTest(GitProjectTest):
         self.assertIsNone(ledger["rules"][0]["until"]["baseline"])
 
 
-class ConditionTableTest(GitProjectTest):
-    """Each condition kind, met and unmet, read back through `nsit check`."""
+class ConditionChecks(GitProjectTest):
+    """Helpers that read condition results back through `nsit check`."""
 
     def remember(self, condition: str) -> str:
         r = self.nsit("remember", "Rule for " + condition, "--why", "x", "--until", condition)
@@ -101,6 +101,11 @@ class ConditionTableTest(GitProjectTest):
 
     def assertNotMet(self, rule_id: str, project=None):
         self.assertTrue(self.result(rule_id, project).endswith(": not met"))
+
+
+
+class ConditionTableTest(ConditionChecks):
+    """Each condition kind, met and unmet."""
 
     def test_branch_merged_with_commits(self):
         rid = self.remember("merged:redesign")
@@ -275,3 +280,61 @@ class ProtocolTest(ProjectTest):
         context = self.hook("session-start", {"source": "startup"}).json()["hookSpecificOutput"]["additionalContext"]
         for needle in ("--until 'merged:<branch>' ends one by itself", "nsit update <id>"):
             self.assertIn(needle, context)
+
+
+class MergeSubjectTest(ConditionChecks):
+    """`merged:<b>` through the merge subject: only a merge of <b> itself into the current line."""
+
+    def merge_with_subject(self, subject: str) -> str:
+        self.git("checkout", "-q", "-b", "side")
+        self.commit("side work")
+        self.git("checkout", "-q", "main")
+        self.commit("main work")
+        self.git("merge", "-q", "--no-ff", "-m", subject, "side")
+        self.git("branch", "-D", "side")
+        return self.git("rev-parse", "--short", "HEAD")
+
+    def test_merge_subjects_that_name_the_branch_as_the_source(self):
+        for subject in ("Merge branch 'redesign'", "Merge branch 'redesign' into main",
+                        "Merge branch 'redesign' into 'main'", "Merge pull request #12 from ada/redesign",
+                        "merge pull request #12 from ada/Redesign",
+                        "Merge remote-tracking branch 'origin/redesign'",
+                        "Merge branch 'redesign' of github.com:acme/app"):
+            with self.subTest(subject):
+                rid = self.remember("merged:redesign")
+                sha = self.merge_with_subject(subject)
+                self.assertMet(rid, f"merge commit {sha} names branch redesign")
+
+    def test_merge_subjects_that_do_not_merge_the_branch(self):
+        for condition, subject in (
+                ("merged:redesign", "Merge branch 'main' into redesign"),
+                ("merged:redesign", "Merge branch 'main' into 'redesign'"),
+                ("merged:redesign", "Merge branch 'redesign' of github.com:acme/app into redesign"),
+                ("merged:redesign", "Merge branch 'redesign-v2'"),
+                ("merged:redesign", "Merge branch 'old-redesign'"),
+                ("merged:redesign", "Merge branch 'feature/redesign'"),
+                ("merged:redesign", "Merge pull request #3 from ada/redesign-v2"),
+                ("merged:redesign", "Merge pull request #7 from acme/team/redesign"),
+                ("merged:redesign", "Merge remote-tracking branch 'origin/redesign2'"),
+                ("merged:redesign", "Merge the redesign notes"),
+                ("merged:ui", "Merge branch 'build-fix'"),
+                ("merged:ui", "Merge branch 'b-ui-ld'")):
+            with self.subTest(subject):
+                rid = self.remember(condition)
+                self.merge_with_subject(subject)
+                self.assertNotMet(rid)
+
+    def test_a_non_merge_commit_with_a_merge_subject_does_not_count(self):
+        rid = self.remember("merged:redesign")
+        self.commit("Merge branch 'redesign'")
+        self.assertNotMet(rid)
+
+    def test_merging_main_into_the_branch_while_on_it_is_not_met(self):
+        self.git("checkout", "-q", "-b", "redesign")
+        self.commit("step")
+        rid = self.remember("merged:redesign")
+        self.git("checkout", "-q", "main")
+        self.commit("hotfix")
+        self.git("checkout", "-q", "redesign")
+        self.git("merge", "-q", "--no-edit", "main")
+        self.assertNotMet(rid)
