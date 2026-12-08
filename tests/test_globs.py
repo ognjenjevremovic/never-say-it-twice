@@ -49,6 +49,9 @@ CASES = [
     # paths are compared relative to the root, with `./` ignored
     ("./src/*.ts", "src/a.ts", True),
     ("src/*.ts", "./src/a.ts", True),
+    ("src/api/**", "src//api/a.ts", True),
+    ("src/api/**", "src/x/../api/a.ts", True),
+    ("src/api/**", "src/api/../web/a.ts", False),
 ]
 
 

@@ -6,6 +6,7 @@ everything in that folder. Paths are relative to the project root.
 """
 from __future__ import annotations
 
+import posixpath
 import re
 from functools import lru_cache
 
@@ -114,6 +115,8 @@ def parse(text: str) -> list:
 
 
 def matches(path: str, globs) -> bool:
-    """Does the project-relative `path` match any of `globs`?"""
-    path = _clean(str(path).replace("\\", "/"))
+    """Does the project-relative `path` match any of `globs`? A path that leaves the root never does."""
+    path = posixpath.normpath(str(path).replace("\\", "/"))
+    if path == ".." or path.startswith(("../", "/")):
+        return False
     return any(_compiled(g).fullmatch(path) for g in globs)
