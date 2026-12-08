@@ -101,7 +101,7 @@ Build the skeleton every later issue extends: the `sh` wrapper, the hook dispatc
   - a `ghp_` token
   - an `AKIA` id
   - a private key header
-  - `postgres://user:pass@host`
+  - a database URL with a user name and password before the host
   - `Bearer <40 chars>`
   - `password=hunter2`
   - a JWT
