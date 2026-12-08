@@ -6,6 +6,7 @@ import json
 from contextlib import contextmanager
 
 from . import persist
+from .redact import redact
 from .paths import Project
 
 VERSION = 1
@@ -70,13 +71,16 @@ def history(rule: dict, event: str, detail: str = "", at: str | None = None) -> 
 
 
 def new_rule(data: dict, kind: str, text: str, why: str, by: str, source: dict) -> dict:
-    """Append a new active rule with every schema field and return it."""
+    """Append a new active rule with every schema field and return it.
+
+    Text and why are redacted before they are capped, so a cap never cuts a secret in half.
+    """
     now = persist.utc_now()
     rule = {
         "id": next_id(data),
         "kind": kind,
-        "text": cap(text, TEXT_LIMIT),
-        "why": cap(why, WHY_LIMIT),
+        "text": cap(redact(text), TEXT_LIMIT),
+        "why": cap(redact(why), WHY_LIMIT),
         "by": by,
         "created": now,
         "source": source,

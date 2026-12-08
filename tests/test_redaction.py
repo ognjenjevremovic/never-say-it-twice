@@ -47,6 +47,21 @@ class RedactionTest(ProjectTest):
                 self.assertNotIn(VALUES[name], r.out)
                 self.assert_clean(name)
 
+    def test_secret_straddling_the_300_character_cap(self):
+        fill = "x " * 144 + "y"  # each secret starts at character 290 and crosses 300
+        for name in ("github token", "aws id", "anthropic key"):
+            with self.subTest(name):
+                secret = SECRETS[name]
+                r = self.nsit("remember", f"{fill} {secret}", "--why", f"{fill} {secret}",
+                              "--quote", f"{fill} {secret}", "--by", "Grace")
+                self.assertEqual(r.code, 0, r)
+                self.assertIn("looked like a secret", r.out)
+                prefix = secret[:6]
+                for path in self.written_files():
+                    self.assertNotIn(prefix, path.read_text(encoding="utf-8"), f"{name} in {path}")
+                rule = self.ledger()["rules"][-1]
+                self.assertTrue(rule["text"].endswith("[redacted]"), rule["text"][-30:])
+
     def test_key_value_forms_naming_a_secret(self):
         for text in ("api_key: Abc123xyz", "client_secret=topsecretvalue", "DB_PASSWORD=letmein1",
                      "token: tok-998877", "auth = opensesame", "Authorization: Basic dXNlcjpwYXNz"):
