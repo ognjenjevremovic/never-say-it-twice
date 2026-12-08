@@ -17,7 +17,7 @@ import hashlib
 import re
 import shlex
 
-from .. import ledger, patterns, persist, render, state
+from .. import ledger, masked, patterns, persist, render, state
 from ..cli import UsageError
 from ..redact import redact
 from ..registry import command, on
@@ -158,7 +158,7 @@ def count_failure(project, session_id, entry: dict) -> None:
 def pair_fix(ctx):
     """A working command that looks like the fix for a failed one leaves a lesson to record."""
     command = bash_command(ctx)
-    if command is None:
+    if command is None or masked.hidden_failure(ctx.event) is not None:
         return None
     fixed, fixed_key = clip(command, COMMAND_LIMIT), command_key(command)
 
