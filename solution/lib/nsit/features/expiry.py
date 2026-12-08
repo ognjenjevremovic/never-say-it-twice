@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import argparse
 
-from .. import conditions, ledger
+from .. import conditions, ledger, persist, render
 from ..paths import cli_project
-from ..registry import rule_option, rule_sentence
+from ..redact import redact
+from ..registry import on, rule_option, rule_sentence
 
 
 def _until_type(text: str) -> dict:
@@ -43,7 +44,55 @@ def condition_report(project) -> list:
     return lines
 
 
+def end(rule: dict, reason: str, event: str) -> None:
+    """Mark a rule ended with its reason; the ledger keeps it and its history."""
+    reason = redact(reason)
+    now = persist.utc_now()
+    rule["status"] = "ended"
+    rule["ended"] = {"at": now, "reason": reason}
+    ledger.history(rule, event, reason, at=now)
+
+
+def notice(rule: dict, reason: str) -> str:
+    return f"Rule {rule['id']} ended: {rule['until']['text']} ({reason}). It no longer applies."
+
+
+def end_met(project, rules: list) -> list:
+    """End every given rule whose condition is met; re-render once. Returns the notices."""
+    met = [(rule["id"], evidence) for rule in rules
+           for evidence in [conditions.check(project, rule)] if evidence]
+    if not met:
+        return []
+    notices = []
+    with ledger.transaction(project) as data:
+        for rule_id, evidence in met:
+            rule = ledger.find(data, rule_id)
+            if rule and rule.get("status") == "active":
+                end(rule, evidence, "ended")
+                notices.append(notice(rule, rule["ended"]["reason"]))
+    if notices:
+        render.render(project, ledger.load(project))
+    return notices
+
+
+def end_if_met(project, rule: dict):
+    """Re-check one rule now and end it when its condition is met.
+
+    The public single-rule check: enforcement calls it before it blocks. Returns the notice
+    (`Rule r4 ended: … It no longer applies.`) when the rule ended, or None when it still applies.
+    """
+    notices = end_met(project, [rule]) if rule.get("status") == "active" else []
+    return notices[0] if notices else None
+
+
+def expire(ctx):
+    notices = end_met(ctx.project, with_conditions(ledger.load(ctx.project)))
+    return {"context": "\n".join(notices)} if notices else None
+
+
 def register():
+    on("SessionStart", expire, order=5)
+    on("UserPromptSubmit", expire, order=5)
     rule_option("--until", "end the rule by itself: merged:<branch>, tag:<glob>, version:>=x.y.z, "
                 "date:YYYY-MM-DD, exists:<path>, gone:<path>, commit:<text>, or words",
                 _apply_until, metavar="CONDITION", type=_until_type)

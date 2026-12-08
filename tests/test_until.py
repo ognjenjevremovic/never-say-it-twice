@@ -223,3 +223,48 @@ class ConditionTableTest(GitProjectTest):
         self.ledger_path.write_text(json.dumps(data))
         self.assertNotMet(rid)
         self.assertFalse((self.tmp / "pwned").exists())
+
+
+class EndingTest(GitProjectTest):
+    def merge_redesign(self) -> str:
+        self.git("checkout", "-q", "-b", "redesign")
+        tip = self.commit("redesign checkout")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--ff-only", "redesign")
+        return tip
+
+    def test_merged_rule_ends_at_the_next_prompt(self):
+        self.nsit("remember", "Leave checkout alone", "--why", "redesign in flight",
+                  "--until", "merged:redesign")
+        self.nsit("remember", "Use pnpm", "--why", "lockfile")
+        r = self.hook("user-prompt-submit", {"prompt": "hello"})
+        self.assertNotIn("ended", r.out)
+        self.assertIn("Leave checkout alone", self.rule_file.read_text())
+
+        tip = self.merge_redesign()
+        r = self.hook("user-prompt-submit", {"prompt": "next"})
+        self.assertEqual(r.code, 0, r)
+        context = r.json()["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Rule r1 ended: until branch `redesign` is merged "
+                      f"(branch redesign ({tip}) is merged into HEAD). It no longer applies.", context)
+        rendered = self.rule_file.read_text()
+        self.assertNotIn("Leave checkout alone", rendered)
+        self.assertIn("Use pnpm", rendered)
+
+        shown = json.loads(self.nsit("show", "r1").out)
+        self.assertEqual(shown["status"], "ended")
+        self.assertEqual(shown["ended"]["reason"], f"branch redesign ({tip}) is merged into HEAD")
+        self.assertRegex(shown["ended"]["at"], r"^\d{4}-\d\d-\d\dT")
+        self.assertEqual(shown["history"][-1]["event"], "ended")
+        self.assertIn(tip, shown["history"][-1]["detail"])
+
+        again = self.hook("user-prompt-submit", {"prompt": "again"})
+        self.assertNotIn("ended", again.out)
+
+    def test_met_rule_ends_at_session_start(self):
+        self.nsit("remember", "Old rule", "--why", "x", "--until", "date:2020-01-01")
+        r = self.hook("session-start", {"source": "startup"})
+        context = r.json()["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Rule r1 ended: until 2020-01-01 (today is ", context)
+        self.assertFalse(self.rule_file.exists())
+        self.assertEqual(self.ledger()["rules"][0]["status"], "ended")
