@@ -7,7 +7,7 @@ import unittest
 from tests.support import REPO
 
 sys.path.insert(0, str(REPO / "solution" / "lib"))
-from nsit.globs import matches  # noqa: E402
+from nsit.globs import matches, validate  # noqa: E402
 
 CASES = [
     # (glob, path, expected)
@@ -54,8 +54,14 @@ class GlobTest(unittest.TestCase):
         self.assertFalse(matches("c/x.ts", ["a/**", "b/**"]))
         self.assertFalse(matches("a/x.ts", []))
 
-    def test_a_single_glob_string_is_accepted(self):
-        self.assertTrue(matches("src/a.ts", "src/**"))
+    def test_validate_returns_the_stripped_globs(self):
+        self.assertEqual(validate([" src/{api,web}/** ", "*.md"]), ["src/{api,web}/**", "*.md"])
+
+    def test_validate_refuses_globs_that_cannot_be_used(self):
+        for glob in ("", " ", "/etc/**", "~/x", "../x", "src/{a,../b}", "src/{a", "src/a}", "a\nb", "a\tb"):
+            with self.subTest(glob=glob):
+                with self.assertRaises(ValueError):
+                    validate([glob])
 
     def test_leading_dot_slash_on_the_path_is_ignored(self):
         self.assertTrue(matches("./src/a.ts", ["src/*.ts"]))

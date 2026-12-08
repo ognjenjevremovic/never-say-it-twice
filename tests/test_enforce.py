@@ -236,10 +236,30 @@ class BlockPathsTest(EnforceTest):
 
     def test_invalid_globs_exit_2_and_store_nothing(self):
         self.ledger_path.unlink()
-        for value in ("/etc/**", "../x/**", "src/../../x", "src/{a,b", "src/[ab", "src/**,,", "", " , "):
+        for value in ("/etc/**", "~/x", "../x/**", "src/../../x", "src/{a,b", "src/{a,../b}/**", "src/a}",
+                      "src/**,,", "", " , ", "src/a\nb/**", "src/\x1b[0m/**"):
             r = self.nsit("remember", "Rule", "--why", "x", "--block-paths", value)
             self.assertEqual(r.code, 2, (value, r))
             self.assertFalse(self.ledger_path.exists(), value)
+
+    def test_brace_globs_are_accepted_and_split_only_at_top_level_commas(self):
+        r = self.remember("Leave api and web", "--why", "x", "--block-paths", "src/{api,web}/**, *.{ts,tsx}")
+        self.assertIn("r2", r.out)
+        self.assertEqual(self.ledger()["rules"][1]["enforce"]["block_paths"], ["src/{api,web}/**", "*.{ts,tsx}"])
+        self.assertIn("rule r2", self.pre_edit("src/web/a.js")["permissionDecisionReason"])
+        self.assertIn("rule r2", self.pre_edit("docs/b.tsx")["permissionDecisionReason"])
+        self.assertEqual(self.pre_edit("src/cli/a.js"), {})
+
+    def test_a_broken_glob_in_a_hand_edited_ledger_skips_only_that_glob(self):
+        self.remember("Leave legacy", "--why", "x", "--block-paths", "old/**")
+        data = self.ledger()
+        data["rules"][0]["enforce"]["block_paths"] = ["src/{a", "src/checkout/**"]
+        self.ledger_path.write_text(json.dumps(data))
+        self.assertIn("rule r1", self.pre_edit("src/checkout/a.ts")["permissionDecisionReason"])
+        self.assertIn("rule r2", self.pre_edit("old/x.js")["permissionDecisionReason"])
+        log = (self.state_dir / "errors.log").read_text()
+        self.assertIn("src/{a", log)
+        self.assertIn("r1", log)
 
 
 class InactiveRuleTest(EnforceTest):

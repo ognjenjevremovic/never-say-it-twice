@@ -10,6 +10,7 @@ import os
 import re
 
 from .. import globs, guard, ledger, render
+from ..persist import log_error
 from ..redact import redact
 from ..registry import on, rule_option, rule_sentence
 
@@ -24,21 +25,27 @@ def _regex(value: str) -> str:
     return value
 
 
+def _top_level_split(text: str) -> list:
+    """`a,{b,c}` is two globs, not three."""
+    parts, level, piece = [], 0, ""
+    for c in text:
+        if c == "," and level == 0:
+            parts.append(piece)
+            piece = ""
+            continue
+        level += (c == "{") - (c == "}")
+        piece += c
+    return parts + [piece]
+
+
 def _globs(value: str) -> list:
-    items = [g.strip() for g in value.split(",")]
-    for glob in items:
-        problem = None
-        if not glob:
-            problem = "an empty glob"
-        elif glob.startswith(("/", "~")):
-            problem = "globs are relative to the project root"
-        elif ".." in glob.split("/"):
-            problem = "globs may not use .."
-        elif glob.count("{") != glob.count("}") or glob.count("[") != glob.count("]"):
-            problem = "unbalanced brackets"
-        if problem:
-            raise argparse.ArgumentTypeError(f"{problem}: {value!r}")
-    return items
+    items = [g.strip() for g in _top_level_split(value)]
+    if not all(items):
+        raise argparse.ArgumentTypeError(f"an empty glob: {value!r}")
+    try:
+        return globs.validate(items)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc))
 
 
 def _set_mode(enforce: dict) -> None:
@@ -186,6 +193,16 @@ def project_path(ctx, value) -> str | None:
     return None if rel == os.curdir or rel.startswith(os.pardir + os.sep) or rel == os.pardir else rel
 
 
+def _path_blocked(ctx, rule: dict, paths: list) -> bool:
+    for glob in _patterns(rule, "block_paths"):
+        try:
+            if any(globs.matches(p, [glob]) for p in paths):
+                return True
+        except (ValueError, re.error) as exc:  # a hand-edited ledger: skip this glob, keep the rest
+            log_error(ctx.project, f"rule {rule.get('id')} glob {glob!r}", exc)
+    return False
+
+
 def check_paths(ctx):
     if ctx.event.get("tool_name") not in FILE_TOOLS:
         return None
@@ -196,8 +213,7 @@ def check_paths(ctx):
     if not paths:
         return None
     denied = [r for r in ledger.active(ledger.load(ctx.project))
-              if any(globs.matches(p, _patterns(r, "block_paths")) for p in paths)
-              and not ended_before_block(ctx, r)]
+              if _path_blocked(ctx, r, paths) and not ended_before_block(ctx, r)]
     if not denied:
         return None
     return {"permission": "deny", "reason": "\n\n".join(block_reason(r) for r in denied)}
