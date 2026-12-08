@@ -178,3 +178,15 @@ class EndedRuleIsGoneTest(IntegrationTest):
         out = self.edit("src/api/users.py")
         self.assertNotIn("permissionDecision", out)
         self.assertIn("Rule r1 ended", out["additionalContext"])
+
+
+class RunnerVariantPairTest(IntegrationTest):
+    def test_fixes_that_differ_only_in_environment_or_script_variant_are_asked_about(self):
+        for failed, fixed in (("node --test", "TZ=UTC node --test"), ("npm test", "npm run test:ci")):
+            with self.subTest(failed=failed):
+                self.prompt("Run the tests please.")
+                self.failed(failed, "1 test failed")
+                self.worked(fixed)
+                reason = self.stop().get("reason", "")
+                self.assertIn(f"`{failed}` failed", reason)
+                self.assertIn(f"`{fixed}` then worked", reason)

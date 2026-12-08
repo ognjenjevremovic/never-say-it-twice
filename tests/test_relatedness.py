@@ -41,6 +41,15 @@ TABLE = [
     ("npm test 2>&1 | tail -5", "pnpm test", True),
     ("npm test && npm run lint", "pnpm lint", False),
     ("cd app && ls", "cd app && cat x", False),
+    # With no significant token left, the commands are compared without leading environment assignments.
+    ("node --test", "TZ=UTC node --test", True),
+    ("TZ=UTC node --test", "node --test", True),
+    ("node --test", "TZ=UTC node --check", False),
+    ("node --test", "node --test --watch", False),
+    # A package script `name:variant` is related to `name`.
+    ("npm test", "npm run test:ci", True),
+    ("npm run build:prod", "pnpm build", True),
+    ("npm test", "npm run lint:ci", False),
 ]
 
 
