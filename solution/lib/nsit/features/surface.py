@@ -1,15 +1,20 @@
 """Surface scoped rules once per session, before the action they are about.
 
-A reminder after a tool ran comes too late, so the first matching Bash command is denied once with
-the rules as the reason; Claude repeats it knowing them. Surfaced rule ids live in the session state.
+A reminder after a tool ran comes too late, so the first matching Bash command, or the first write
+into a scoped folder whose rules Claude Code has not loaded yet, is denied once with the rules as the
+reason; Claude repeats it knowing them. A Read loads the folder's rule file, so it counts as surfaced.
+Surfaced rule ids live in the session state.
 """
 from __future__ import annotations
 
+import os
 import re
 
-from .. import ledger, render, state
+from .. import globs, ledger, render, state
 from ..registry import on
 from .scope import scope_of
+
+WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
 AGAIN = "If the command already follows it, run it again unchanged."
 _NSIT = re.compile(r"\s*nsit(?:\s|$)")
@@ -58,5 +63,42 @@ def command_gate(ctx):
     return _deny("Project memory for this command (shown once per session):", fresh)
 
 
+def project_path(project, file_path) -> str | None:
+    """`file_path` relative to the project root, symlinks resolved; None when it is outside."""
+    if not isinstance(file_path, str) or not file_path:
+        return None
+    root = os.path.realpath(project.root)
+    path = os.path.realpath(os.path.join(root, file_path))
+    if os.path.commonpath([root, path]) != root or path == root:
+        return None
+    return os.path.relpath(path, root).replace(os.sep, "/")
+
+
+def _folder_rules(ctx) -> list:
+    tool_input = ctx.event.get("tool_input") or {}
+    rel = project_path(ctx.project, tool_input.get("file_path") or tool_input.get("notebook_path"))
+    if rel is None:
+        return []
+    return [r for r in ledger.active(ledger.load(ctx.project))
+            if scope_of(r, "paths") and globs.matches(rel, scope_of(r, "paths"))]
+
+
+def folder_gate(ctx):
+    if ctx.event.get("tool_name") not in WRITE_TOOLS or not ctx.session_id:
+        return None
+    fresh = _surface_once(ctx, _folder_rules(ctx))
+    if not fresh:
+        return None
+    return _deny("Project memory for this folder (shown once per session):", fresh)
+
+
+def mark_read(ctx):
+    if ctx.event.get("tool_name") == "Read" and ctx.session_id:
+        _surface_once(ctx, _folder_rules(ctx))
+    return None
+
+
 def register():
     on("PreToolUse", command_gate)
+    on("PreToolUse", folder_gate)
+    on("PostToolUse", mark_read)

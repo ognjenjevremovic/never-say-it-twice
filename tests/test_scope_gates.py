@@ -61,3 +61,58 @@ class CommandGateTest(ProjectTest):
         _, reason = decision(self.bash("./manage.py migrate"))
         self.assertIn("[r1]", reason)
         self.assertIn("[r2]", reason)
+
+
+class FolderGateTest(ProjectTest):
+    def setUp(self):
+        super().setUp()
+        r = self.nsit("remember", "Validate every request body", "--why", "clients send junk",
+                      "--paths", "src/api/**")
+        self.assertEqual(r.code, 0, r)
+
+    def tool(self, event, tool, session="sess-1", **tool_input):
+        return self.hook(event, {"session_id": session, "hook_event_name":
+                                 "PreToolUse" if event == "pre-tool-use" else "PostToolUse",
+                                 "tool_name": tool, "tool_input": tool_input})
+
+    def test_write_of_a_new_file_in_a_scoped_folder_is_denied_once(self):
+        target = str(self.root / "src" / "api" / "users.ts")
+        verdict, reason = decision(self.tool("pre-tool-use", "Write", file_path=target, content="x"))
+        self.assertEqual(verdict, "deny")
+        lines = reason.splitlines()
+        self.assertIn("(shown once per session)", lines[0])
+        self.assertTrue(lines[1].startswith("- Validate every request body. Why: clients send junk."))
+        self.assertEqual(lines[-1], LAST)
+        self.assertEqual(decision(self.tool("pre-tool-use", "Write", file_path=target, content="x")),
+                         (None, None))
+
+    def test_read_of_a_file_in_the_folder_marks_its_rules_surfaced(self):
+        (self.root / "src" / "api").mkdir(parents=True)
+        (self.root / "src" / "api" / "a.ts").write_text("x")
+        r = self.tool("post-tool-use", "Read", file_path=str(self.root / "src" / "api" / "a.ts"))
+        self.assertEqual((r.code, r.out), (0, ""))
+        edit = self.tool("pre-tool-use", "Edit", file_path=str(self.root / "src" / "api" / "a.ts"),
+                         old_string="x", new_string="y")
+        self.assertEqual(decision(edit), (None, None))
+        unread = self.tool("pre-tool-use", "Edit", session="sess-2",
+                           file_path=str(self.root / "src" / "api" / "a.ts"), old_string="x", new_string="y")
+        self.assertEqual(decision(unread)[0], "deny")
+
+    def test_relative_paths_multiedit_and_notebooks_are_gated(self):
+        self.assertEqual(decision(self.tool("pre-tool-use", "MultiEdit", file_path="src/api/a.ts",
+                                            edits=[]))[0], "deny")
+        self.assertEqual(decision(self.tool("pre-tool-use", "NotebookEdit", session="sess-2",
+                                            notebook_path=str(self.root / "src/api/n.ipynb"),
+                                            new_source="x"))[0], "deny")
+
+    def test_other_folders_and_files_outside_the_project_pass(self):
+        self.assertEqual(decision(self.tool("pre-tool-use", "Write", file_path=str(self.root / "src/web/a.ts"),
+                                            content="x")), (None, None))
+        outside = self.tmp / "src" / "api" / "a.ts"
+        self.assertEqual(decision(self.tool("pre-tool-use", "Write", file_path=str(outside), content="x")),
+                         (None, None))
+        sneaky = str(self.root / "src" / "web" / ".." / ".." / ".." / "src" / "api" / "a.ts")
+        self.assertEqual(decision(self.tool("pre-tool-use", "Write", file_path=sneaky, content="x")),
+                         (None, None))
+        self.assertEqual(decision(self.tool("pre-tool-use", "Write", file_path=str(self.root / "src/api/a.ts"),
+                                            content="x"))[0], "deny")
