@@ -1,7 +1,6 @@
 """The ledger store: the only reader-writer of `.claude/never-say-it-twice/memory.json`."""
 from __future__ import annotations
 
-import fcntl
 import json
 from contextlib import contextmanager
 
@@ -44,18 +43,13 @@ def transaction(project: Project):
     """
     from . import render
 
-    state = persist.ensure_state(project)
-    with open(state / "memory.lock", "a") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
-            data = load(project)
-            before = json.dumps(data, sort_keys=True)
-            yield data
-            if json.dumps(data, sort_keys=True) != before:
-                persist.write_json(project, project.ledger, data)
-            render.render(project, persist.redact_all(data))
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    with persist.locked(project, "memory.lock"):
+        data = load(project)
+        before = json.dumps(data, sort_keys=True)
+        yield data
+        if json.dumps(data, sort_keys=True) != before:
+            persist.write_json(project, project.ledger, data)
+        render.render(project, persist.redact_all(data))
 
 
 def next_id(data: dict) -> str:

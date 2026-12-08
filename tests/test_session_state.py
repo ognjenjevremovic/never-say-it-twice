@@ -52,3 +52,44 @@ class SessionStateTest(ProjectTest):
         files = [p.name for p in (self.state_dir / "sessions").iterdir()]
         self.assertEqual(len(files), 1)
         self.assertFalse((self.root / ".claude" / "evil.json").exists())
+
+
+class ConcurrentSessionStateTest(ProjectTest):
+    def test_parallel_hooks_lose_no_update(self):
+        import subprocess
+
+        from tests.support import NSIT, base_env
+
+        env = base_env(CLAUDE_PROJECT_DIR=str(self.root))
+        payload = json.dumps({"session_id": "sess-1", "prompt": "go"}).encode()
+        procs = [subprocess.Popen([str(NSIT), "hook", "user-prompt-submit"], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+                 for _ in range(12)]
+        for p in procs:
+            p.communicate(payload, timeout=30)
+        state = json.loads((self.state_dir / "sessions" / "sess-1.json").read_text())
+        self.assertEqual(state["turn"], 12)
+
+    def test_an_update_waits_for_the_session_state_lock(self):
+        import fcntl
+        import subprocess
+        import time
+
+        from tests.support import NSIT, base_env
+
+        self.state_dir.mkdir(parents=True)
+        with open(self.state_dir / "sessions.lock", "a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            proc = subprocess.Popen([str(NSIT), "hook", "user-prompt-submit"], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    env=base_env(CLAUDE_PROJECT_DIR=str(self.root)))
+            proc.stdin.write(json.dumps({"session_id": "sess-1", "prompt": "go"}).encode())
+            proc.stdin.close()
+            time.sleep(1.0)
+            written_while_locked = (self.state_dir / "sessions" / "sess-1.json").exists()
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        proc.wait(timeout=30)
+        proc.stdout.close()
+        proc.stderr.close()
+        self.assertFalse(written_while_locked)
+        self.assertEqual(json.loads((self.state_dir / "sessions" / "sess-1.json").read_text())["turn"], 1)

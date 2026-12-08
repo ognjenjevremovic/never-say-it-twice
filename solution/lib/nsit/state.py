@@ -37,12 +37,12 @@ def update(project: Project, session_id: str | None, change) -> dict:
     """Load the session's state, let `change(state)` edit it, and save it. No-op without a session."""
     if not session_id:
         return {}
-    persist.ensure_state(project)
-    data = load(project, session_id)
-    data["session"] = session_id
-    change(data)
-    data["updated"] = persist.utc_now()
-    persist.write_json(project, _file(project, session_id), data)
+    with persist.locked(project, "sessions.lock"):
+        data = load(project, session_id)
+        data["session"] = session_id
+        change(data)
+        data["updated"] = persist.utc_now()
+        persist.write_json(project, _file(project, session_id), data)
     return data
 
 
