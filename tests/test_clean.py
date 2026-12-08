@@ -190,6 +190,30 @@ class RelatedLineTest(CleanTest):
 
 
 class ReplacesLineTest(CleanTest):
+    def test_the_line_named_is_the_line_removed_with_unusual_line_breaks(self):
+        for odd in ("\u2028", "\f", "\x0b", "\x1c", "\u0085"):
+            with self.subTest(repr(odd)):
+                path = self.write("CLAUDE.md", f"# P\n\nIntro text{odd}more intro.\nKeep pull requests small.\n"
+                                               "Use yarn for everything.\nDeploy on Fridays only.\n")
+                r = self.remember("Use pnpm, not yarn")
+                self.assertEqual(r.code, 3, r)
+                self.assertIn("CLAUDE.md:5: Use yarn for everything.", r.out)
+                r = self.remember("Use pnpm, not yarn", "--replaces-line", "CLAUDE.md:5")
+                self.assertEqual(r.code, 0, r)
+                self.assertEqual(path.read_text(), f"# P\n\nIntro text{odd}more intro.\nKeep pull requests small.\n"
+                                                   "Deploy on Fridays only.\n")
+                self.assertEqual(self.nsit("retire", "r1", "--why", "next case").code, 0)
+                self.ledger_path.unlink()
+
+    def test_a_line_unrelated_to_the_rule_is_refused_and_nothing_changes(self):
+        path = self.write("CLAUDE.md", CLAUDE_MD)
+        r = self.remember("Use pnpm, not yarn", "--replaces-line", "CLAUDE.md:4")
+        self.assertEqual(r.code, 2, r)
+        self.assertIn("CLAUDE.md:4 is not related to the new rule", r.err)
+        self.assertIn("Keep pull requests small.", r.err)
+        self.assertEqual(path.read_text(), CLAUDE_MD)
+        self.assertFalse(self.ledger_path.exists())
+
     def test_replaces_line_removes_only_that_line_and_keeps_its_text_in_the_history(self):
         text = CLAUDE_MD.replace("Keep pull requests small.", "Keep pull requests small; password=hunter2 is fake.")
         path = self.write("CLAUDE.md", text)

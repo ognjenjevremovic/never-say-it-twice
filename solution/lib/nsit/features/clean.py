@@ -112,8 +112,11 @@ def _line_error(args, spec: str, problem: str) -> cli.UsageError:
     return cli.UsageError(f"nsit {args.command}: --replaces-line {spec!r}: {problem}")
 
 
-def _line_targets(project, args) -> list:
-    """Each `--replaces-line '<file>:<line>'`, checked before anything changes; any fault is a usage error."""
+def _line_targets(project, args, text: str) -> list:
+    """Each `--replaces-line '<file>:<line>'`, checked before anything changes; any fault is a usage error.
+
+    The line must be one the refusal for `text` would list, so a shifted number never removes another line.
+    """
     specs = getattr(args, "replaces_line", None) or []
     if not specs:
         return []
@@ -142,9 +145,15 @@ def _line_targets(project, args) -> list:
             raise _line_error(args, spec, f"cannot read it ({exc.strerror})")
         if int(number) > len(lines):
             raise _line_error(args, spec, f"{f.rel} has {len(lines)} lines")
+        target = LineTarget(f.rel, Path(real), int(number), lines)
+        listed = {n: sentences for n, _line, sentences in statements(f)}
+        if (len(f.lines) != len(lines) or f.lines[target.number - 1] != target.text
+                or not any(similarity.related(s, text) for s in listed.get(target.number, []))):
+            raise _line_error(args, spec, f"{f.rel}:{target.number} is not related to the new rule "
+                                          f"({shown(target.text)!r}); name a line the refusal listed")
         if (real, int(number)) not in seen:
             seen.add((real, int(number)))
-            targets.append(LineTarget(f.rel, Path(real), int(number), lines))
+            targets.append(target)
     return targets
 
 
@@ -191,7 +200,7 @@ def _remove_lines(project, targets: list, rule: dict) -> list:
 def check(project, data: dict, rule: dict, args):
     others = [r for r in ledger.active(data) if r is not rule]
     replaced = _to_replace(data, rule, args)
-    targets = _line_targets(project, args)
+    targets = _line_targets(project, args, rule["text"])
     same = next((r for r in others if _scope_key(r) == _scope_key(rule)
                  and similarity.duplicate(r.get("text", ""), rule["text"])), None)
     if same is not None:
