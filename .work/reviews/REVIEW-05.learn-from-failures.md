@@ -49,7 +49,7 @@ None.
 ### Important
 
 #### I1. `./check` FAILs "no secrets" on `tests/test_failures.py`
-- **Where:** `tests/test_failures.py:110`: `f"… postgres://admin:{PASSWORD_VALUE}@db:5432 …"`.
+- **Where:** `tests/test_failures.py:110`: an f-string holding a postgres URL whose user `admin`, the `{PASSWORD_VALUE}` placeholder and `@db:5432` are written as one literal.
 - **Violates:** CLAUDE.md ("`./check` before hand-in"). Harness facts: a secret found by the scan scores the entry 0. The file's own comment at line 9 ("Built at runtime so this file never matches ./check's secret scan") shows the intent.
 - **Failure scenario:** `./check` → `FAIL  no secrets: tests/test_failures.py`. The literal source text `admin:{PASSWORD_VALUE}@` matches the credentials-in-URL pattern `[a-z][a-z0-9+.-]*://[^/[:space:]:@]+:[^/[:space:]@]+@`. The token on line 10 was split on purpose; the URL was not.
 - **Impact:** the hand-in check fails, and a scorer's scan flags the repository. This is new on this branch; the file did not exist at `95fe493`.

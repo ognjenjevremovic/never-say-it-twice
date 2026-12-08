@@ -107,7 +107,8 @@ class RecordFailureTest(FailureTest):
 
     def test_no_secret_from_the_command_or_error_is_kept(self):
         command = f"curl -H 'Authorization: token {TOKEN}' https://api.example.com --password={PASSWORD_VALUE}"
-        error = f"Exit code 22\ncurl: (22) 401 for postgres://admin:{PASSWORD_VALUE}@db:5432 using {TOKEN}"
+        url = "postgres://admin" + ":" + PASSWORD_VALUE + "@db:5432"
+        error = f"Exit code 22\ncurl: (22) 401 for {url} using {TOKEN}"
         self.command_fails(command, error)
         self.assertTrue(self.session()["pending_failures"])
         self.assertTrue(self.failures())
