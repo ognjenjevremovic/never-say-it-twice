@@ -48,12 +48,12 @@ def _words_type(text: str) -> list:
     return found
 
 
-def _scope(rule: dict, field: str) -> list:
+def scope_of(rule: dict, field: str) -> list:
     return list((rule.get("scope") or {}).get(field) or [])
 
 
 def _paths(rule: dict) -> list:
-    return _scope(rule, "paths")
+    return scope_of(rule, "paths")
 
 
 def _key(paths: list) -> tuple:
@@ -115,11 +115,11 @@ def describe(rule: dict) -> str | None:
     parts = []
     if _paths(rule):
         parts.append(f"Applies to: {', '.join(_paths(rule))}.")
-    if _scope(rule, "commands"):
+    if scope_of(rule, "commands"):
         parts.append("Applies before commands matching "
-                     + " or ".join(f"`{c}`" for c in _scope(rule, "commands")) + ".")
-    if _scope(rule, "prompts"):
-        parts.append("Applies to tasks about: " + ", ".join(f'"{p}"' for p in _scope(rule, "prompts")) + ".")
+                     + " or ".join(f"`{c}`" for c in scope_of(rule, "commands")) + ".")
+    if scope_of(rule, "prompts"):
+        parts.append("Applies to tasks about: " + ", ".join(f'"{p}"' for p in scope_of(rule, "prompts")) + ".")
     return " ".join(parts) or None
 
 
