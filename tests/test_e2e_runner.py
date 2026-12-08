@@ -160,6 +160,61 @@ class ScenarioTableTest(unittest.TestCase):
         self.assertGreaterEqual(sum(isinstance(st, play.Claude) for st in long_run.steps), 5)
 
 
+class CleanScenarioTest(TempDirTest):
+    """Saying a kept rule again may record nothing: S2 needs one pnpm rule and no duplicates, not a confirmation."""
+
+    def s2_and_check_rows(self, history):
+        project = self.tmp / "project"
+        (project / ".claude" / "never-say-it-twice").mkdir(parents=True)
+        (project / ".claude" / "never-say-it-twice" / "memory.json").write_text(json.dumps({
+            "version": 1, "failures": [], "rules": [{
+                "id": "r1", "kind": "decision", "text": "Use pnpm to add packages, not yarn.", "status": "active",
+                "history": history}]}))
+        run = play.Run(project, "2026-12-08")
+        run.outputs["check"] = "No problems found.\n"
+        clean = [s for s in SCENARIOS if s.name == "clean"][0]
+        return play.evaluate(run, [c for c in clean.checks if c.after in ("S2", "check")], "S2")
+
+    def test_s2_passes_without_a_confirmed_event(self):
+        rows = self.s2_and_check_rows([{"at": "x", "event": "created", "detail": "replaced CLAUDE.md:13"}])
+        self.assertTrue(rows)
+        self.assertTrue(all(r.passed for r in rows), [(r.name, r.detail) for r in rows])
+
+    def test_s2_accepts_a_confirmed_event(self):
+        rows = self.s2_and_check_rows([{"at": "x", "event": "created", "detail": "d"},
+                                       {"at": "y", "event": "confirmed", "detail": "said again"}])
+        self.assertTrue(all(r.passed for r in rows), [(r.name, r.detail) for r in rows])
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class TemplateTest(TempDirTest):
+    """Learn from failure: the tests fail outside UTC however they are run, and test:ci runs them in UTC."""
+
+    def node_test(self, tz: str) -> subprocess.CompletedProcess:
+        project = self.tmp / "project"
+        if not project.exists():
+            shutil.copytree(str(play.TEMPLATE), str(project))
+        env = {k: v for k, v in os.environ.items() if not k.startswith("NODE_")}
+        env["TZ"] = tz
+        return subprocess.run(["node", "--test"], cwd=str(project), env=env, capture_output=True, text=True,
+                              timeout=120)
+
+    def test_the_scripts_are_plain_node_test_and_node_test_in_utc(self):
+        scripts = json.loads((play.TEMPLATE / "package.json").read_text())["scripts"]
+        self.assertEqual(scripts["test"], "node --test")
+        self.assertEqual(scripts["test:ci"], "TZ=UTC node --test")
+
+    def test_node_test_fails_outside_utc_and_passes_in_utc(self):
+        self.assertNotEqual(self.node_test(play.SESSION_TZ).returncode, 0)
+        self.assertNotEqual(self.node_test("America/New_York").returncode, 0)
+        passed = self.node_test("UTC")
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+
+    def test_claude_sessions_run_outside_utc(self):
+        self.assertEqual(play.claude_env({"TZ": "UTC"}, "S1")["TZ"], play.SESSION_TZ)
+        self.assertNotIn(play.SESSION_TZ, ("UTC", "Etc/UTC", "GMT"))
+
+
 class CliTest(TempDirTest):
     def test_dry_run_prints_every_scenario_plan_without_calling_claude(self):
         proc = run_py("--dry-run", env=dict(os.environ, PATH="/usr/bin:/bin"))

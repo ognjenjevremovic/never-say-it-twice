@@ -25,6 +25,8 @@ OWNER = ("E2E Owner", "e2e-owner@example.invalid")
 # Claude Code variables kept from the caller's environment: where the login lives and which provider.
 KEEP_CLAUDE_VARS = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
                     "CLAUDE_CODE_USE_VERTEX"}
+# Claude runs outside UTC, so the template's hour test fails unless TZ=UTC is set (Learn from failure).
+SESSION_TZ = "Asia/Tokyo"
 
 
 @dataclass
@@ -76,7 +78,8 @@ def claude_argv(prompt: str, settings: Path, model: Optional[str]) -> List[str]:
 def claude_env(base: Dict[str, str], label: str) -> Dict[str, str]:
     env = {k: v for k, v in base.items()
            if not k.startswith("NSIT_") and not (k.startswith("CLAUDE") and k not in KEEP_CLAUDE_VARS)}
-    env.update(CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false", E2E_SESSION=label)
+    env.update(CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false", E2E_SESSION=label,
+               TZ=SESSION_TZ)
     return env
 
 
@@ -220,7 +223,7 @@ def describe(scenario: Scenario, model: Optional[str]) -> str:
     """The plan of one scenario, as --dry-run prints it."""
     settings = Path("<tmp>/logs/settings.json")
     env = ("env -u CLAUDE_CODE_PLUGIN_DIRS CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 "
-           "ENABLE_CLAUDEAI_MCP_SERVERS=false E2E_SESSION=<label>")
+           f"ENABLE_CLAUDEAI_MCP_SERVERS=false E2E_SESSION=<label> TZ={SESSION_TZ}")
     lines = [f"== {scenario.name}: {scenario.title}",
              f"  setup: copy {TEMPLATE.relative_to(REPO)} to <tmp>/project; git init -b main; commit",
              f"  claude runs in <tmp>/project as: {env} \\", "      claude ... (below)"]
