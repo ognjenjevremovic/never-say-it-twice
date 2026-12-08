@@ -106,20 +106,21 @@ def rule_file_functions() -> list:
     return list(_rule_files)
 
 
-def rule_check(check: Callable, *options: tuple) -> None:
+def rule_check(check: Callable, *options: tuple, order: int = 50) -> None:
     """Vet every new rule in the record step `remember` and `learn` share, inside the ledger transaction.
 
     `check(project, data, rule, args)` runs after `rule` is built and added to `data`. It may change `data`,
     raise `cli.UsageError` (exit 2) or `cli.Refused` (exit 3) to store nothing, and returns lines to print
     or None; when it takes `rule` back out of `data["rules"]`, no rule is added. `options` are
-    `(flag, help, argparse kwargs)` that only recording commands take.
+    `(flag, help, argparse kwargs)` that only recording commands take. Checks run by `order`.
     """
-    _rule_checks.append((check, options))
+    _rule_checks.append((order, len(_rule_checks), check, options))
 
 
 def rule_check_functions() -> list:
+    """`(check, options)` pairs in the order they run."""
     load_features()
-    return list(_rule_checks)
+    return [(c, o) for _, _, c, o in sorted(_rule_checks, key=lambda t: (t[0], t[1]))]
 
 
 def load_features() -> None:

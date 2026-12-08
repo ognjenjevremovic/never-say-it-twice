@@ -7,9 +7,11 @@ out the plugin's own files) is refused until it says `--replaces-line <file>:<li
 """
 from __future__ import annotations
 
+import os
 import re
+from pathlib import Path
 
-from .. import cli, ledger, render, scanner, similarity
+from .. import cli, ledger, persist, render, scanner, similarity
 from ..redact import redact
 from ..registry import rule_check, rule_words
 
@@ -51,7 +53,7 @@ def related_lines(project, text: str) -> list:
     for f in scanner.instruction_files(project):
         for number, line, sentences in statements(f):
             if any(similarity.related(s, text) for s in sentences):
-                found.append(f"{f.rel}:{number}: {shown(line)}")
+                found.append(f"{scanner._printable(f.rel)}:{number}: {shown(line)}")
     return found
 
 
@@ -90,29 +92,120 @@ def _replace(old: dict, new: dict) -> str:
     return f"{old['id']} is replaced by {new['id']}; it leaves the rule files and keeps its history."
 
 
+OLD_TEXT_LIMIT = 1000
+
+
+class LineTarget:
+    """One `--replaces-line`: a line of a human instruction file, as bytes, so the rest stays byte-identical."""
+
+    def __init__(self, rel: str, path: Path, number: int, lines: list):
+        self.rel, self.path, self.number, self.lines = rel, path, number, lines
+
+    @property
+    def text(self) -> str:
+        return self.lines[self.number - 1].decode("utf-8", "replace").rstrip("\r\n")
+
+
+def _line_error(args, spec: str, problem: str) -> cli.UsageError:
+    return cli.UsageError(f"nsit {args.command}: --replaces-line {spec!r}: {problem}")
+
+
+def _line_targets(project, args) -> list:
+    """Each `--replaces-line '<file>:<line>'`, checked before anything changes; any fault is a usage error."""
+    specs = getattr(args, "replaces_line", None) or []
+    if not specs:
+        return []
+    root = os.path.realpath(project.root)
+    human = {os.path.realpath(f.path): f for f in scanner.instruction_files(project)}
+    targets, seen = [], set()
+    for spec in specs:
+        file, sep, number = spec.rpartition(":")
+        if not sep or not file or not number.isdigit() or int(number) < 1:
+            raise _line_error(args, spec, "give <file>:<line>, such as CLAUDE.md:12")
+        real = os.path.realpath(os.path.join(root, file))
+        if real != root and not real.startswith(root + os.sep):
+            raise _line_error(args, spec, "the file is outside the project")
+        f = human.get(real)
+        if f is None:
+            raise _line_error(args, spec, "not a human instruction file (CLAUDE.md, CLAUDE.local.md, AGENTS.md, "
+                                          ".claude/rules/*.md); the plugin's own files change through nsit")
+        try:
+            lines = Path(real).read_bytes().splitlines(keepends=True)
+        except OSError as exc:
+            raise _line_error(args, spec, f"cannot read it ({exc.strerror})")
+        if int(number) > len(lines):
+            raise _line_error(args, spec, f"{f.rel} has {len(lines)} lines")
+        if (real, int(number)) not in seen:
+            seen.add((real, int(number)))
+            targets.append(LineTarget(f.rel, Path(real), int(number), lines))
+    return targets
+
+
+def _without(lines: list, numbers: set) -> bytes:
+    """The lines without those numbered; where a removal leaves two blank lines together, one goes too."""
+    keep = [i + 1 not in numbers for i in range(len(lines))]
+    blank = [not line.strip() for line in lines]
+    i = 0
+    while i < len(lines):
+        if keep[i]:
+            i += 1
+            continue
+        after = i
+        while after < len(lines) and not keep[after]:
+            after += 1
+        if i > 0 and keep[i - 1] and blank[i - 1] and after < len(lines) and blank[after]:
+            keep[after] = False
+        i = after + 1
+    return b"".join(line for line, kept in zip(lines, keep) if kept)
+
+
+def _remove_lines(project, targets: list, rule: dict) -> list:
+    """Take the lines out of their files and keep their old text in the rule's history."""
+    if not targets:
+        return []
+    notes = []
+    replaced = list((rule.get("source") or {}).get("replaced_lines") or [])
+    for t in targets:
+        old = redact(t.text)
+        old = old if len(old) <= OLD_TEXT_LIMIT else old[: OLD_TEXT_LIMIT - 1] + "…"
+        ledger.history(rule, "replaced-line", f"{t.rel}:{t.number}: {old}")
+        replaced.append({"file": t.rel, "line": t.number})
+        notes.append(f"Removed {scanner._printable(t.rel)}:{t.number} (its text is kept in {rule['id']}'s "
+                     f"history): {shown(t.text)}")
+    rule["source"] = dict(rule.get("source") or {}, replaced_lines=replaced)
+    by_file: dict = {}
+    for t in targets:
+        by_file.setdefault(t.path, (t, set()))[1].add(t.number)
+    for path, (t, numbers) in by_file.items():
+        persist.rewrite_person_file(project, path, _without(t.lines, numbers))
+    return notes
+
+
 def check(project, data: dict, rule: dict, args):
     others = [r for r in ledger.active(data) if r is not rule]
     replaced = _to_replace(data, args)
+    targets = _line_targets(project, args)
     same = next((r for r in others if _scope_key(r) == _scope_key(rule)
                  and similarity.duplicate(r.get("text", ""), rule["text"])), None)
     if same is not None:
         data["rules"][:] = [r for r in data["rules"] if r is not rule]
         _confirm(same, rule)
         notes = [f"Already kept as {same['id']}; confirmed again."]
-        return notes + [_replace(old, same) for old in replaced if old is not same]
+        notes += [_replace(old, same) for old in replaced if old is not same]
+        return notes + _remove_lines(project, targets, same)
     force = getattr(args, "force_new", False)
     refusal = []
     if not replaced and not force:
         related = [r for r in others if similarity.related(r.get("text", ""), rule["text"])]
         if related:
             refusal += [RELATED_RULES] + [render.rule_line(r) for r in related] + [RULES_ADVICE]
-    if not force and not getattr(args, "replaces_line", None):
+    if not force and not targets:
         lines = related_lines(project, rule["text"])
         if lines:
             refusal += [RELATED_LINES] + lines + [LINES_ADVICE]
     if refusal:
         raise cli.Refused("\n".join(refusal))
-    return [_replace(old, rule) for old in replaced]
+    return [_replace(old, rule) for old in replaced] + _remove_lines(project, targets, rule)
 
 
 def replaces_words(rule: dict):
@@ -121,11 +214,15 @@ def replaces_words(rule: dict):
 
 
 def register():
+    # Last: it rewrites files a person wrote, so every other check has had its chance to refuse.
     rule_check(
         check,
         ("--replaces", "the rule ends the active rule ID and is linked to it (repeatable)",
          {"metavar": "ID", "action": "append"}),
-        ("--force-new", "keep the rule next to the related ones it was refused for",
+        ("--replaces-line", "the rule outdates this line of a human instruction file: it is removed and "
+         "kept in the rule's history (repeatable)", {"metavar": "FILE:LINE", "action": "append"}),
+        ("--force-new", "keep the rule next to the related rules or lines it was refused for",
          {"action": "store_true"}),
+        order=90,
     )
     rule_words(replaces_words)

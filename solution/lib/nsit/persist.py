@@ -71,6 +71,28 @@ def write_json(project: Project, path: Path, data) -> bool:
     return _write_atomic(project, path, json.dumps(redact_all(data), indent=2, ensure_ascii=False) + "\n")
 
 
+def rewrite_person_file(project: Project, path: Path, data: bytes) -> None:
+    """Atomically replace a file the person wrote with these bytes, keeping its mode.
+
+    Only for taking out a line named in `--replaces-line`: the rest of the file is theirs, not the
+    plugin's, so it is written back as it was, not redacted.
+    """
+    path = _inside(project, path)
+    mode = path.stat().st_mode & 0o7777
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def remove(project: Project, path: Path) -> bool:
     try:
         _inside(project, path).unlink()

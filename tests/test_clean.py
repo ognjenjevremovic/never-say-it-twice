@@ -8,6 +8,12 @@ class CleanTest(ProjectTest):
     def remember(self, text: str, *options: str, why: str = "reason not given", env=None):
         return self.nsit("remember", text, "--why", why, *options, env=env)
 
+    def write(self, rel: str, text: str):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
     def rendered_ids(self) -> list:
         import re
         text = self.rule_file.read_text() if self.rule_file.exists() else ""
@@ -118,12 +124,6 @@ class RelatedLineTest(CleanTest):
     ADVICE = ("If the new rule outdates a line, run again with --replaces-line <file>:<line> (the plugin removes "
               "that line and keeps it in the rule's history), or --force-new.")
 
-    def write(self, rel: str, text: str):
-        path = self.root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        return path
-
     def test_a_related_line_exits_3_naming_file_and_line_and_stores_nothing(self):
         self.write("CLAUDE.md", CLAUDE_MD)
         r = self.remember("Use pnpm, not yarn")
@@ -154,3 +154,62 @@ class RelatedLineTest(CleanTest):
         self.assertIn("[r1]", r.out, "related rules and related lines are listed together")
         self.assertNotIn("never-say-it-twice.md", r.out)
         self.assertNotIn(".claude/rules/testing.md:2", r.out, "frontmatter is not an instruction line")
+
+
+class ReplacesLineTest(CleanTest):
+    def test_replaces_line_removes_only_that_line_and_keeps_its_text_in_the_history(self):
+        text = CLAUDE_MD.replace("Keep pull requests small.", "Keep pull requests small; password=hunter2 is fake.")
+        path = self.write("CLAUDE.md", text)
+        path.chmod(0o640)
+        r = self.remember("Use pnpm, not yarn", "--replaces-line", "CLAUDE.md:3", why="one lockfile")
+        self.assertEqual(r.code, 0, r)
+        self.assertIn("Kept r1", r.out)
+        self.assertIn("Removed CLAUDE.md:3", r.out)
+        lines = text.splitlines(keepends=True)
+        self.assertEqual(path.read_bytes(), "".join(lines[:2] + lines[3:]).encode(),
+                         "the rest of the file is byte-identical, unredacted")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        (rule,) = self.ledger()["rules"]
+        event = rule["history"][-1]
+        self.assertEqual(event["event"], "replaced-line")
+        self.assertEqual(event["detail"], "CLAUDE.md:3: Use yarn for everything.")
+        self.assertEqual(rule["source"]["replaced_lines"], [{"file": "CLAUDE.md", "line": 3}])
+        self.assertEqual(self.rendered_ids(), ["r1"])
+
+    def test_a_removed_line_takes_one_blank_line_it_leaves_doubled(self):
+        path = self.write("AGENTS.md", "# Agents\n\nUse yarn for everything.\n\nKeep it short.\r\n")
+        r = self.remember("Use pnpm, not yarn", "--replaces-line", "AGENTS.md:3")
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(path.read_bytes(), b"# Agents\n\nKeep it short.\r\n")
+
+    def test_replaces_line_is_repeatable_and_old_text_is_redacted(self):
+        secret = "pass" + "word=hunter2"
+        path = self.write("CLAUDE.md", f"Use yarn for everything.\nA\nUse yarn, {secret}, for scripts.\nB\n")
+        r = self.remember("Use pnpm, not yarn", "--replaces-line", "CLAUDE.md:1",
+                          "--replaces-line", "./CLAUDE.md:3")
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(path.read_text(), "A\nB\n")
+        rule = self.ledger()["rules"][0]
+        details = [h["detail"] for h in rule["history"] if h["event"] == "replaced-line"]
+        self.assertEqual(details[0], "CLAUDE.md:1: Use yarn for everything.")
+        self.assertIn("[redacted]", details[1])
+        self.assertNotIn("hunter2", self.ledger_path.read_text())
+        self.assertNotIn("hunter2", r.out)
+
+    def test_an_invalid_replaces_line_exits_2_and_changes_nothing(self):
+        claude = self.write("CLAUDE.md", CLAUDE_MD)
+        self.write("README.md", "Use yarn for everything.\n")
+        outside = self.tmp / "CLAUDE.md"
+        outside.write_text("Use yarn for everything.\n")
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "CLAUDE.md").symlink_to(outside)
+        self.assertEqual(self.remember("Write tests next to the code they cover").code, 0)
+        own = ".claude/rules/never-say-it-twice.md"
+        before = {p: p.read_bytes() for p in (claude, self.ledger_path, self.rule_file, outside)}
+        for spec in ("README.md:1", f"{own}:5", "CLAUDE.md:0", "CLAUDE.md:99", "CLAUDE.md:x", "CLAUDE.md",
+                     "../CLAUDE.md:1", f"{outside}:1", "docs/CLAUDE.md:1", "missing.md:1"):
+            with self.subTest(spec):
+                r = self.remember("Use pnpm, not yarn", "--replaces-line", "CLAUDE.md:3", "--replaces-line", spec)
+                self.assertEqual(r.code, 2, r)
+                self.assertIn("--replaces-line", r.err)
+                self.assertEqual({p: p.read_bytes() for p in before}, before)
