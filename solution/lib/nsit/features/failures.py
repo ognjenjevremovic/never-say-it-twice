@@ -5,7 +5,7 @@ import re
 
 from .. import ledger, persist, state
 from ..registry import on
-from ..related import is_plugin_call
+from ..related import is_plugin_call, normalise, related
 
 COMMAND_LIMIT = 200
 SIGNATURE_LIMIT = 160
@@ -77,5 +77,36 @@ def count_failure(project, session_id, entry: dict) -> None:
         del failures[:-LEDGER_LIMIT]
 
 
+def pair_fix(ctx):
+    """A working command that looks like the fix for a failed one leaves a lesson to record."""
+    command = bash_command(ctx)
+    if command is None:
+        return None
+    fixed = clip(command, COMMAND_LIMIT)
+
+    def change(data):
+        pending = data.get("pending_failures") or []
+        if not pending:
+            return
+        lessons = data.get("pending_lessons") or []
+        keep = []
+        for failure in pending:
+            failed = failure.get("command") or ""
+            if normalise(failed) == normalise(fixed):
+                continue  # the same command works now: the code changed, not the command
+            if related(failed, fixed):
+                lessons = [l for l in lessons if l.get("failed") != failed]
+                lessons.append({"failed": failed, "signature": failure.get("signature") or "", "fixed": fixed})
+            else:
+                keep.append(failure)
+        data["pending_failures"] = keep
+        data["pending_lessons"] = lessons[-PENDING_LIMIT:]
+
+    if state.load(ctx.project, ctx.session_id).get("pending_failures"):
+        state.update(ctx.project, ctx.session_id, change)
+    return None
+
+
 def register():
     on("PostToolUseFailure", keep_failure)
+    on("PostToolUse", pair_fix)
