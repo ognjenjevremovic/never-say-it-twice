@@ -13,7 +13,7 @@ from ..registry import command, rule_options
 def git_user(project) -> str | None:
     try:
         out = subprocess.run(["git", "-C", str(project.root), "config", "user.name"],
-                             capture_output=True, text=True, timeout=5)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     name = out.stdout.strip()

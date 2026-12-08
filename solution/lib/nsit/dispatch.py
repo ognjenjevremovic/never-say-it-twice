@@ -68,6 +68,8 @@ def run(event_arg: str, stdin) -> int:
     project = hook_project(None)
     try:
         raw = stdin.read()
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", "replace")
         event = json.loads(raw) if raw.strip() else {}
         if not isinstance(event, dict):
             raise ValueError("event is not a JSON object")
