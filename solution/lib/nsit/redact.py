@@ -1,6 +1,47 @@
 """Redaction: every string the plugin persists passes through `redact`."""
 from __future__ import annotations
 
+import re
+
+MARK = "[redacted]"
+
+_SECRET_KEY = (
+    r"[\w.-]*?(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
+    r"private[_-]?key|client[_-]?secret)[\w.-]*|auth(?:orization)?"
+)
+
+# Ordered: whole blocks and structured forms first, then key=value, then anything that looks random.
+_PATTERNS = [
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----)?", re.S), MARK),
+    (re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), r"\1" + MARK + "@"),
+    (re.compile(r"\b([Bb]earer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 " + MARK),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"), MARK),
+    (re.compile(
+        r"sk-(?:ant-)?[A-Za-z0-9_-]{20,}|(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}"
+        r"|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}"
+    ), MARK),
+    (re.compile(
+        r"(?i)\b(" + _SECRET_KEY + r")(\s*[:=]\s*)(?!\[redacted\])"
+        r"(\"[^\"]*\"|'[^']*'|(?:basic|bearer|token)\s+\S+|[^\s,;]+)"
+    ), r"\1\2" + MARK),
+]
+
+_CANDIDATE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{32,}(?![A-Za-z0-9+/=_-])")
+_SEGMENT = re.compile(r"[A-Za-z0-9+=]{16,}")
+
+
+def _looks_random(token: str) -> bool:
+    """32+ characters of base64 or hex with a long letters-and-digits run (not a path or slug)."""
+    for segment in _SEGMENT.findall(token):
+        if re.search(r"[A-Za-z]", segment) and re.search(r"[0-9]", segment):
+            return True
+    return False
+
 
 def redact(text: str) -> str:
-    return text
+    """Replace anything that looks like a secret with `[redacted]`."""
+    if not text:
+        return text
+    for pattern, replacement in _PATTERNS:
+        text = pattern.sub(replacement, text)
+    return _CANDIDATE.sub(lambda m: MARK if _looks_random(m.group(0)) else m.group(0), text)

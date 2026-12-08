@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import re
+
+from tests.support import CHECK_SECRET_RE, ProjectTest
+
+# Built at runtime so this file never matches ./check's secret scan.
+SECRETS = {
+    "anthropic key": "sk-" + "ant-api03-" + "Zx9Kq2Lm8Np4Rs6Tv1Wy3" * 2,
+    "github token": "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "aws id": "AK" + "IA" + "IOSFODNN7EXAMPLE",
+    "private key": "-----BEGIN " + "RSA PRIVATE KEY-----",
+    "url credentials": "postgres:" + "//admin:" + "s3cretpw@db.internal:5432/app",
+    "bearer": "Bear" + "er " + "abcdefghij0123456789ABCDEFGHIJ0123456789",
+    "password": "pass" + "word=hunter2",
+    "jwt": "ey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+}
+# The part of each secret that must never appear in a written file.
+VALUES = {
+    "anthropic key": "Zx9Kq2Lm8Np4Rs6Tv1Wy3",
+    "github token": "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "aws id": "IOSFODNN7EXAMPLE",
+    "private key": "PRIVATE KEY",
+    "url credentials": "s3cretpw",
+    "bearer": "abcdefghij0123456789ABCDEFGHIJ0123456789",
+    "password": "hunter2",
+    "jwt": "dozjgNryP4J3jVmNHl0w5N",
+}
+
+
+class RedactionTest(ProjectTest):
+    def assert_clean(self, name: str):
+        for path in self.written_files():
+            text = path.read_text(encoding="utf-8")
+            self.assertIsNone(re.search(CHECK_SECRET_RE, text), f"{name} in {path}")
+            self.assertNotIn(VALUES[name], text, f"{name} in {path}")
+
+    def test_secrets_never_reach_a_written_file_and_the_cli_says_so(self):
+        for name, secret in SECRETS.items():
+            with self.subTest(name):
+                r = self.nsit("remember", f"Connect with {secret} on staging",
+                              "--why", f"ops said {secret}", "--quote", f"use {secret}",
+                              env={"NSIT_SESSION_ID": "s1"})
+                self.assertEqual(r.code, 0, r)
+                self.assertIn("[redacted]", r.out)
+                self.assertIn("looked like a secret", r.out)
+                self.assertNotIn(VALUES[name], r.out)
+                self.assert_clean(name)
+
+    def test_key_value_forms_naming_a_secret(self):
+        for text in ("api_key: Abc123xyz", "client_secret=topsecretvalue", "DB_PASSWORD=letmein1",
+                     "token: tok-998877", "auth = opensesame", "Authorization: Basic dXNlcjpwYXNz"):
+            with self.subTest(text):
+                r = self.nsit("remember", f"Staging uses {text}", "--why", "x")
+                rule = self.ledger()["rules"][-1]
+                value = re.split(r"[:=]\s*", text, maxsplit=1)[1]
+                self.assertNotIn(value, rule["text"])
+                self.assertIn("[redacted]", rule["text"])
+                self.assertIn("looked like a secret", r.out)
+
+    def test_long_high_entropy_strings(self):
+        blob = "q8Xr2Lw9Zt4Mv7Ns1Pk6Hj3Fd5Gb0YcE"  # 32 chars, letters and digits
+        hexed = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        self.nsit("remember", f"Seed {blob} and {hexed}", "--why", "x")
+        text = self.ledger()["rules"][0]["text"]
+        self.assertNotIn(blob, text)
+        self.assertNotIn(hexed, text)
+
+    def test_ordinary_text_is_left_alone(self):
+        text = ("Run pnpm test:unit in packages/web-app-frontend/src/components before pushing; "
+                "the author: Grace said max_retries=3 on port 5432 with NODE_ENV=production")
+        r = self.nsit("remember", text, "--why", "CI runs the same command")
+        self.assertEqual(self.ledger()["rules"][0]["text"], text)
+        self.assertNotIn("looked like a secret", r.out)

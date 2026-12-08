@@ -54,11 +54,17 @@ def keep(project, kind: str, args, source: dict) -> int:
         rule = ledger.new_rule(data, kind, text, why, by, source)
         apply_rule_options(rule, args)
         saved = redact_all(rule)
+        redacted = saved != rule
+        rule.clear()
+        rule.update(saved)
     render.render(project, ledger.load(project))
     target = render.file_for(project, saved)
     where = project.rel(target) if target else project.rel(project.ledger)
     print(f"Kept {saved['id']} in {where}:")
     print(render.rule_line(saved))
+    if redacted:
+        print("Something that looked like a secret was replaced with [redacted] before saving; "
+              "secrets are never kept.")
     return 0
 
 
