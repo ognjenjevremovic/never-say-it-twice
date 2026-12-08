@@ -27,6 +27,41 @@ def build_parser() -> Parser:
     return parser
 
 
+def _option_words(action) -> str:
+    if not action.option_strings:
+        return action.metavar or action.dest.upper()
+    flag = max(action.option_strings, key=len)
+    if action.nargs == 0:
+        return flag
+    return f"{flag} {action.metavar or action.dest.upper()}"
+
+
+def help_text() -> str:
+    """Every subcommand and option, one line each, built from the registered parsers."""
+    parser = build_parser()
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    rows = []
+    for name, cmd in registry.commands().items():
+        p = sub.choices[name]
+        actions = [a for a in p._actions if a.help != argparse.SUPPRESS]
+        usage = " ".join(
+            [f"nsit {name}"]
+            + [_option_words(a) for a in actions if not a.option_strings]
+            + [_option_words(a) if a.required else f"[{_option_words(a)}]"
+               for a in actions if a.option_strings]
+        )
+        rows.append((usage, cmd.summary))
+        rows.extend((f"  {_option_words(a)}", a.help or "") for a in actions)
+    width = max(len(u) for u, _ in rows if len(u) <= 30) + 2
+    lines = ["never-say-it-twice keeps this project's decisions and lessons. Commands:", ""]
+    for usage, summary in rows:
+        if len(usage) >= width:
+            lines.append(f"{usage}  {summary}")
+        else:
+            lines.append(f"{usage.ljust(width)}{summary}")
+    return "\n".join(lines)
+
+
 def run(argv: list) -> int:
     parser = build_parser()
     try:
