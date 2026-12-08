@@ -432,3 +432,28 @@ class SizeNoticeTest(CleanTest):
     def test_30_always_on_rules_are_fine(self):
         self.keep_ledger(30, scoped=5, ended=5)
         self.assertNotIn("always-on project memory holds", self.context())
+
+
+class LearnTest(CleanTest):
+    """`nsit learn` records through the same keep step, so it passes the same checks."""
+
+    def learn(self, text: str, *options: str):
+        return self.nsit("learn", text, "--why", "npm test failed", *options)
+
+    def test_learn_confirms_a_duplicate_and_refuses_a_related_rule_or_line(self):
+        self.write("CLAUDE.md", "Run the tests with npm test.\n")
+        r = self.learn("Run the tests with pnpm test, not npm test")
+        self.assertEqual(r.code, 3, r)
+        self.assertIn("CLAUDE.md:1:", r.out)
+        r = self.learn("Run the tests with pnpm test, not npm test", "--replaces-line", "CLAUDE.md:1")
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual((self.root / "CLAUDE.md").read_text(), "")
+        r = self.learn("Run the tests with pnpm test, not npm test.")
+        self.assertEqual(r.out.strip(), "Already kept as r1; confirmed again.")
+        r = self.learn("Run the tests with yarn test")
+        self.assertEqual(r.code, 3, r)
+        self.assertIn("--replaces <id>", r.out)
+        r = self.learn("Run the tests with yarn test", "--replaces", "r1")
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual([(x["kind"], x["status"]) for x in self.ledger()["rules"]],
+                         [("lesson", "replaced"), ("lesson", "active")])
