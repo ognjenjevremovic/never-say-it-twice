@@ -116,7 +116,7 @@ _USERINFO = re.compile(r"[^/\s:@]+:[^/\s@]+@")
 
 
 def _redact_url_credentials(text: str) -> str:
-    """Any `scheme://user:password@` the patterns above left, however long its parts. Found from each
+    """Any URL user and password (`scheme://` then `user:pass@`) the patterns above left, however long. From each
     `://`, so the scan stays linear: a superset of what ./check matches."""
     out, pos = [], 0
     for sep in re.finditer(r"://", text):
