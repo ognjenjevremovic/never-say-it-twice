@@ -160,3 +160,40 @@ class BrokenLedgerScopeTest(ProjectTest):
         self.assertEqual(decision(self.hook("pre-tool-use", self.bash_event("python manage.py migrate"))),
                          (None, None))
         self.assertEqual(decision(self.hook("pre-tool-use", self.bash_event("nsit list")))[0], "allow")
+
+
+class ParallelSurfaceTest(ProjectTest):
+    def test_parallel_hooks_keep_every_surfaced_id(self):
+        import subprocess
+
+        from tests.support import NSIT, base_env
+
+        folders = [f"d{i}" for i in range(1, 13)]
+        for folder in folders:
+            self.assertEqual(self.nsit("remember", f"Rule for {folder}", "--why", "x",
+                                       "--paths", f"{folder}/**").code, 0)
+        env = base_env(CLAUDE_PROJECT_DIR=str(self.root))
+        for run in range(5):
+            session = f"par-{run}"
+            procs = []
+            for folder in folders:
+                event = {"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Write",
+                         "tool_input": {"file_path": str(self.root / folder / "a.ts"), "content": "x"}}
+                proc = subprocess.Popen([str(NSIT), "hook", "pre-tool-use"], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                                        cwd=str(self.root), text=True)
+                procs.append((proc, json.dumps(event)))
+            for proc, payload in procs:  # every hook gets its event before any is read: they run at once
+                proc.stdin.write(payload)
+                proc.stdin.close()
+            denies = 0
+            for proc, _payload in procs:
+                out = proc.stdout.read()
+                proc.stderr.read()
+                proc.wait(timeout=30)
+                proc.stdout.close()
+                proc.stderr.close()
+                denies += '"deny"' in out
+            state = json.loads((self.state_dir / "sessions" / f"{session}.json").read_text())
+            self.assertEqual(sorted(state["surfaced"]), sorted(f"r{i}" for i in range(1, 13)))
+            self.assertEqual(denies, 12)
