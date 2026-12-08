@@ -228,3 +228,37 @@ class ReplacesLineTest(CleanTest):
         r = self.remember("Use pnpm, not yarn", "--replaces-line", f"{path}:3")
         self.assertEqual(r.code, 0, r)
         self.assertNotIn("Use yarn for everything.", path.read_text())
+
+
+class CrossFileDuplicateTest(CleanTest):
+    def stale(self) -> list:
+        r = self.nsit("check")
+        self.assertEqual(r.code, 0, r)
+        return [line for line in r.out.splitlines() if "nearly the same thing" in line]
+
+    def test_near_duplicate_lines_across_files_are_reported(self):
+        self.write("CLAUDE.md", "# Project\n\nIntro.\n\n## Rules\n\n- Run the linter before every commit to main.\n")
+        self.write("AGENTS.md", "# Agents\n\n* Run the linter before each commit to main\n")
+        self.assertEqual(self.stale(), [
+            "- CLAUDE.md:7: CLAUDE.md:7 and AGENTS.md:3 say nearly the same thing. Keep one."])
+        r = self.hook("session-start", {"hook_event_name": "SessionStart", "source": "startup"})
+        self.assertIn("CLAUDE.md:7 and AGENTS.md:3 say nearly the same thing",
+                      r.json()["hookSpecificOutput"]["additionalContext"])
+
+    def test_a_clean_project_has_no_such_finding(self):
+        self.write("CLAUDE.md", "- Run the linter before every commit to main.\n- Use pnpm.\n"
+                                "- Run the linter before every commit to main.\n")  # one file: not across
+        self.write("AGENTS.md", "- Keep pull requests small and focused.\n- Use pnpm.\n")  # too short to count
+        self.write("src/CLAUDE.md", "Deploy only from the release branch on Fridays.\n")
+        self.assertEqual(self.stale(), [])
+
+    def test_a_human_line_and_a_kept_rule_are_compared_but_kept_rules_are_not(self):
+        self.write("AGENTS.md", "Run the linter before every commit to main.\n")
+        self.assertEqual(self.remember("Run the linter before each commit to main", "--force-new").code, 0)
+        self.assertEqual(self.remember("Run the linter before every commit on main", "--paths", "web/**",
+                                       "--force-new").code, 0)
+        found = self.stale()
+        self.assertIn("- AGENTS.md:1: AGENTS.md:1 and .claude/rules/never-say-it-twice.md:9 say nearly the "
+                      "same thing. Keep one.", found)
+        self.assertEqual(len(found), 2, found)
+        self.assertFalse([f for f in found if f.count("never-say-it-twice") > 1], found)

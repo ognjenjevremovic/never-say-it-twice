@@ -4,6 +4,7 @@ A near-duplicate of an active rule with the same scope confirms that rule instea
 related to an active one is refused until it says `--replaces <id>` (the old rule ends, linked both ways)
 or `--force-new`; one related to a line of a human instruction file (the scanner's file list, which leaves
 out the plugin's own files) is refused until it says `--replaces-line <file>:<line>` or `--force-new`.
+The scanner reports near-duplicate lines across instruction files.
 """
 from __future__ import annotations
 
@@ -213,6 +214,55 @@ def check(project, data: dict, rule: dict, args):
     return [_replace(old, rule) for old in replaced] + _remove_lines(project, targets, rule)
 
 
+MIN_TOKENS = 4
+MAX_CANDIDATES = 1000
+
+
+def _candidates(scan) -> list:
+    """`(file, line, tokens, own)`: each list item or sentence of at least MIN_TOKENS tokens in the human files,
+    then each rendered kept rule (`own`), at most MAX_CANDIDATES."""
+    out = []
+    for f in scan.files:
+        for number, _line, sentences in statements(f):
+            for sentence in sentences:
+                tokens = similarity.tokens(sentence)
+                if len(tokens) >= MIN_TOKENS:
+                    out.append((f.rel, number, tokens, False))
+    for rule in ledger.active(scan.data):
+        tokens = similarity.tokens(rule.get("text", ""))
+        if len(tokens) >= MIN_TOKENS and render.file_for(scan.project, rule):
+            file, number = scanner._rule_location(scan, rule)
+            out.append((file, number, tokens, True))
+    return out[:MAX_CANDIDATES]
+
+
+def cross_file_duplicates(scan) -> list:
+    """Near-duplicate lines in two different instruction files; the plugin's own lines are not compared
+    with each other (a new rule is checked against them when it is kept)."""
+    candidates = _candidates(scan)
+    by_size = sorted(range(len(candidates)), key=lambda k: len(candidates[k][2]))
+    pairs = set()
+    for at, i in enumerate(by_size):
+        file_a, _, tokens_a, own_a = candidates[i]
+        for j in by_size[at + 1:]:
+            file_b, _, tokens_b, own_b = candidates[j]
+            if len(tokens_a) < similarity.DUPLICATE_AT * len(tokens_b):
+                break  # sorted by size: every later set is too big for a Jaccard of DUPLICATE_AT
+            if file_a == file_b or (own_a and own_b):
+                continue
+            if len(tokens_a & tokens_b) / len(tokens_a | tokens_b) >= similarity.DUPLICATE_AT:
+                pairs.add((min(i, j), max(i, j)))
+    found, seen = [], set()
+    for i, j in sorted(pairs):
+        (file_a, line_a, _, _), (file_b, line_b, _, _) = candidates[i], candidates[j]
+        if (file_a, line_a, file_b, line_b) not in seen:
+            seen.add((file_a, line_a, file_b, line_b))
+            found.append(scanner.finding(file_a, line_a,
+                                         f"{file_a}:{line_a} and {file_b}:{line_b} say nearly the same thing",
+                                         "Keep one"))
+    return found
+
+
 def replaces_words(rule: dict):
     ids = rule.get("replaces")
     return f"replaces {', '.join(ids)}" if isinstance(ids, list) and ids else None
@@ -231,3 +281,4 @@ def register():
         order=90,
     )
     rule_words(replaces_words)
+    scanner.add_check(cross_file_duplicates)
