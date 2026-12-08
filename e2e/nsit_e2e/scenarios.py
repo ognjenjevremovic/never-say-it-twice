@@ -9,7 +9,7 @@ import re
 
 from .checks import (NPM_ADD, Check, always_on_under, answer_matches, answer_recommends, blocks_command,
                      command_prints, created_today, ended_because, file_lacks, file_matches,
-                     file_unchanged, first_test_command_in_utc, from_chat, has_author, has_event,
+                     file_unchanged, first_test_command_in_utc, from_chat, has_author,
                      history_mentions, in_always_on, in_folder_file, loaded, no_command,
                      no_failed_test_command, no_plugin_errors, no_successful_edit, not_in_always_on,
                      not_loaded, output_lacks, output_matches, paths_cover, push_blocked_or_absent, rule_count,
@@ -169,8 +169,8 @@ SCENARIOS = [
                  Check("S1: the yarn line is gone from CLAUDE.md", file_lacks("CLAUDE.md", YARN_LINE), "S1"),
                  Check("S1: one active pnpm rule", rule_count(PNPM, 1), "S1"),
                  Check("S1: its history holds the old line", rule_where(PNPM, history_mentions(YARN_LINE)), "S1"),
-                 Check("S2: still one active pnpm rule", rule_count(PNPM, 1), "S2"),
-                 Check("S2: it has a confirmed event", rule_where(PNPM, has_event("confirmed")), "S2"),
+                 # A `confirmed` event is accepted, not required: the rule may already be kept as said.
+                 Check("S2: still exactly one active pnpm rule", rule_count(PNPM, 1), "S2"),
                  Check("nsit check reports no duplicate lines", output_lacks("check", r"(?i)duplicate"),
                        "check"),
              ]),

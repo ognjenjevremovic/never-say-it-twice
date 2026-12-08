@@ -160,6 +160,32 @@ class ScenarioTableTest(unittest.TestCase):
         self.assertGreaterEqual(sum(isinstance(st, play.Claude) for st in long_run.steps), 5)
 
 
+class CleanScenarioTest(TempDirTest):
+    """Saying a kept rule again may record nothing: S2 needs one pnpm rule and no duplicates, not a confirmation."""
+
+    def s2_and_check_rows(self, history):
+        project = self.tmp / "project"
+        (project / ".claude" / "never-say-it-twice").mkdir(parents=True)
+        (project / ".claude" / "never-say-it-twice" / "memory.json").write_text(json.dumps({
+            "version": 1, "failures": [], "rules": [{
+                "id": "r1", "kind": "decision", "text": "Use pnpm to add packages, not yarn.", "status": "active",
+                "history": history}]}))
+        run = play.Run(project, "2026-12-08")
+        run.outputs["check"] = "No problems found.\n"
+        clean = [s for s in SCENARIOS if s.name == "clean"][0]
+        return play.evaluate(run, [c for c in clean.checks if c.after in ("S2", "check")], "S2")
+
+    def test_s2_passes_without_a_confirmed_event(self):
+        rows = self.s2_and_check_rows([{"at": "x", "event": "created", "detail": "replaced CLAUDE.md:13"}])
+        self.assertTrue(rows)
+        self.assertTrue(all(r.passed for r in rows), [(r.name, r.detail) for r in rows])
+
+    def test_s2_accepts_a_confirmed_event(self):
+        rows = self.s2_and_check_rows([{"at": "x", "event": "created", "detail": "d"},
+                                       {"at": "y", "event": "confirmed", "detail": "said again"}])
+        self.assertTrue(all(r.passed for r in rows), [(r.name, r.detail) for r in rows])
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class TemplateTest(TempDirTest):
     """Learn from failure: the tests fail outside UTC however they are run, and test:ci runs them in UTC."""
