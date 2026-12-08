@@ -157,7 +157,8 @@ class DetectCommandTest(EnforceTest):
         self.assertEqual(self.rule()["enforce"]["breaks"], 2)
 
     def test_a_secret_cut_by_the_length_cap_is_still_redacted(self):
-        self.pre_bash("npm publish " + "x" * 176 + " ghp_Zx9Qw3Er7Ty1Ui5Op2As8Df4Gh6Jk0Lm")
+        token = "ghp" + "_" + "Zx9Qw3Er7Ty1Ui5Op2As8Df4Gh6Jk0Lm"  # built from parts: no secret-shaped literal
+        self.pre_bash("npm publish " + "x" * 176 + " " + token)
         detail = [h for h in self.rule()["history"] if h["event"] == "broken"][0]["detail"]
         self.assertNotIn("ghp_", detail)
         self.assertLessEqual(len(detail), 200)
