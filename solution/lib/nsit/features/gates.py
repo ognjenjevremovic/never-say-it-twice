@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import shlex
 
-from .. import guard, ledger, patterns, signals, state
+from .. import guard, ledger, patterns, persist, signals, state
 from ..registry import on
 from . import failures
 
@@ -40,7 +40,10 @@ def read_prompt(ctx):
         else:
             data.pop("signal", None)
 
-    state.update(ctx.project, ctx.session_id, change)
+    try:
+        state.update(ctx.project, ctx.session_id, change)
+    except OSError as exc:  # a read-only project still gets the nudge; only the Stop gate needs the state
+        persist.log_error(ctx.project, "hook user-prompt-submit feature gates", exc)
     if found["repeat"]:
         return {"context": f"{DECISION_NUDGE}\n{REPEAT_NUDGE}"}
     if found["decision"]:

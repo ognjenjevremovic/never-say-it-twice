@@ -94,6 +94,7 @@ What was decided, what was weighed against it, and why. The full question-by-que
 
 ## D14. Hooks: one answer, and one feature's failure never silences the others
 - **Handler isolation:** each hook handler runs on its own; an error is logged with the feature's name in `errors.log` and its contribution is skipped. The first design said "on any exception, answer nothing"; review showed that would drop the protocol and every block on one bug.
+- **A read-only project still gets the nudge** (REVIEW-10 M4): a failure to save the prompt's signal is logged (when it can be) and the nudge is still given; only the Stop gate, which needs the saved signal, is lost.
 - **`PreToolUse` merging:** any deny wins over the approval, so a denied non-`nsit` command is never approved. A block (enforcement) stands alone: its reasons replace a surface-once or lesson reason for the same call, so a blocked folder answers with the block, never first with a reminder. Other denies are joined into one reason. The plugin's own `nsit` call is never gated or blocked.
 
 ## D15. Kick-off ideas that were weighed and dropped

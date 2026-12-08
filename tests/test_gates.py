@@ -93,6 +93,17 @@ class PromptSignalTest(GateTest):
         self.assertNotIn("signal", self.session())
 
 
+class ReadOnlyProjectTest(GateTest):
+    def test_the_nudge_is_given_when_the_state_cannot_be_saved(self):
+        import os
+        import stat
+        os.chmod(self.root, stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP)
+        self.addCleanup(os.chmod, self.root, stat.S_IRWXU)
+        r = self.prompt("from now on always use pnpm")
+        self.assertIn(DECISION_NUDGE, self.context(r))
+        self.assertFalse((self.root / ".claude").exists())
+
+
 class DecisionStopTest(GateTest):
     def test_stop_after_an_unrecorded_decision_blocks_once_with_the_excerpt(self):
         self.prompt("From now on use pnpm, the lockfile is pnpm's. " + "y" * 200)
