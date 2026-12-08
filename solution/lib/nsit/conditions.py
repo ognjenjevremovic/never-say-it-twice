@@ -79,7 +79,7 @@ def _git(project: Project, *args: str):
     """stdout of a git command in the project, or None when it fails or git is missing."""
     try:
         out = subprocess.run(["git", "-C", str(project.root), *args],
-                             capture_output=True, text=True, timeout=5)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout if out.returncode == 0 else None

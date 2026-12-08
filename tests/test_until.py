@@ -268,3 +268,4 @@ class EndingTest(GitProjectTest):
         self.assertIn("Rule r1 ended: until 2020-01-01 (today is ", context)
         self.assertFalse(self.rule_file.exists())
         self.assertEqual(self.ledger()["rules"][0]["status"], "ended")
+

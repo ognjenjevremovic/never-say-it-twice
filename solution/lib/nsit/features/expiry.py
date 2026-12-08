@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 
-from .. import conditions, ledger, persist, render
+from .. import conditions, ledger, persist
 from ..paths import cli_project
 from ..redact import redact
 from ..registry import on, rule_option, rule_sentence
@@ -58,7 +58,7 @@ def notice(rule: dict, reason: str) -> str:
 
 
 def end_met(project, rules: list) -> list:
-    """End every given rule whose condition is met; re-render once. Returns the notices."""
+    """End every given rule whose condition is met (the transaction re-renders). Returns the notices."""
     met = [(rule["id"], evidence) for rule in rules
            for evidence in [conditions.check(project, rule)] if evidence]
     if not met:
@@ -70,8 +70,6 @@ def end_met(project, rules: list) -> list:
             if rule and rule.get("status") == "active":
                 end(rule, evidence, "ended")
                 notices.append(notice(rule, rule["ended"]["reason"]))
-    if notices:
-        render.render(project, ledger.load(project))
     return notices
 
 

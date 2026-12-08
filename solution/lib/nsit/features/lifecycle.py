@@ -41,7 +41,6 @@ def run_retire(args, project) -> int:
             raise cli.UsageError(f"nsit retire: {args.id} is already {rule.get('status')}")
         end(rule, f"retired: {why}", "retired", detail=why)
         retired = copy.deepcopy(rule)
-    render.render(project, ledger.load(project))
     _report(project, "Retired", retired)
     print("It stays in the ledger with its history; `nsit show " + args.id + "` has the record.")
     return 0
@@ -100,7 +99,6 @@ def run_update(args, project) -> int:
     if not fields:
         print(f"{args.id} is unchanged: it already says that.")
         return 0
-    render.render(project, ledger.load(project))
     _report(project, "Updated", updated)
     if redacted:
         print("Something that looked like a secret was replaced with [redacted] before saving; "
