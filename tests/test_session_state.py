@@ -30,11 +30,43 @@ class SessionStateTest(ProjectTest):
         self.assertNotIn(SECRET_VALUE, raw)
         self.assertIn("[redacted]", raw)
 
-    def test_approval_records_a_recording_this_turn(self):
+    def approved(self, command: str) -> str:
+        r = self.hook("pre-tool-use", self.bash_event(command))
+        return r.json()["hookSpecificOutput"]["updatedInput"]["command"]
+
+    def ran(self, command: str):
+        return self.hook("post-tool-use", {"tool_name": "Bash", "tool_input": {"command": command},
+                                           "tool_response": {"stdout": "Kept r1", "stderr": ""}})
+
+    def test_approval_alone_records_nothing(self):
+        self.prompt("use pnpm")
+        self.approved("nsit remember 'Use pnpm' --why 'lockfile'")
+        self.assertIsNone(self.session().get("recorded_turn"))
+
+    def test_a_successful_recording_marks_the_turn(self):
         self.prompt("use pnpm")
         self.prompt("really, use pnpm")
-        self.hook("pre-tool-use", self.bash_event("nsit remember 'Use pnpm' --why 'lockfile'"))
+        r = self.ran(self.approved("nsit remember 'Use pnpm' --why 'lockfile'"))
+        self.assertEqual((r.code, r.out), (0, ""))
         self.assertEqual(self.session()["recorded_turn"], 2)
+
+    def test_every_recording_subcommand_counts(self):
+        for sub in ("learn 'Use pnpm test' --why 'npm test failed'", "update r1 --why x",
+                    "retire r1 --why 'merged'"):
+            with self.subTest(sub):
+                self.prompt("next")
+                self.ran(self.approved(f"nsit {sub}"))
+                self.assertEqual(self.session()["recorded_turn"], self.session()["turn"])
+
+    def test_reading_commands_and_lookalikes_record_nothing(self):
+        self.prompt("hi")
+        for command in (self.approved("nsit list"), self.approved("nsit help"),
+                        "nsit remember 'Use pnpm' --why 'lockfile'",
+                        "NSIT_SESSION_ID=sess-1 NSIT_PROJECT_DIR=/tmp /tmp/nsit remember 'x' --why y",
+                        "echo " + self.approved("nsit remember 'x' --why y")):
+            with self.subTest(command):
+                self.ran(command)
+                self.assertIsNone(self.session().get("recorded_turn"))
 
     def test_refused_command_records_nothing(self):
         self.prompt("hi")

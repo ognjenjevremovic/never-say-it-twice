@@ -13,6 +13,9 @@ SUBCOMMANDS = frozenset(
     {"remember", "learn", "retire", "update", "list", "show", "check", "help"}
 )
 
+# Subcommands that change the memory: running one counts as recording.
+RECORDING = frozenset({"remember", "learn", "update", "retire"})
+
 _START = re.compile(r"nsit[ \t]+([a-z]+)(?=[ \t]|$)")
 _OUTSIDE_FORBIDDEN = set(";&|<>\n`$")
 _DOUBLE_FORBIDDEN = set("`$\n")
@@ -69,3 +72,18 @@ def with_context(command: str, session_id: str | None, root: str) -> str:
         f"NSIT_SESSION_ID={shlex.quote(session_id or '')} NSIT_PROJECT_DIR={shlex.quote(root)} "
         f"{shlex.quote(OWN_BINARY)}{rest}"
     )
+
+
+def recorded_subcommand(command) -> str | None:
+    """The recording subcommand of a command this guard rewrote, or None for anything else."""
+    if not isinstance(command, str):
+        return None
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    if (len(words) >= 4 and words[0].startswith("NSIT_SESSION_ID=")
+            and words[1].startswith("NSIT_PROJECT_DIR=") and words[2] == OWN_BINARY
+            and words[3] in RECORDING):
+        return words[3]
+    return None
