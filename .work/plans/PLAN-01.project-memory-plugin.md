@@ -77,13 +77,14 @@ Updated as work lands. Times are UTC, 2026-12-08.
 | 08 Proof and hand-in | `feat/08-e2e`, `fix/e2e-*`, `feat/08-hand-in` | On `main`: e2e runner, scenarios, README, demo script. `./check` "All good". |
 | 09 Integration and protocol | `feat/09-integration` | On `main`. The cross-feature tests found and fixed a rule acting after its condition was met. One protocol. |
 | 10 Masked failures | `feat/10-masked-failures` | On `main`. Added from e2e evidence: a pipe to `tail` hid failures. |
-| Release review | `review/release`, `fix/release-review` | REVIEW-10: one blocker (a secret said in words) and ten more items, all remediated. A second pass, REVIEW-11, follows. |
+| Release review | `review/release*`, `fix/release-review` | Three passes. REVIEW-10: 11 items. REVIEW-11: 7 items, two of them regressions from the first remediation. REVIEW-12: 4 items, one a regression. All remediated test-first. Then the bare-secret-word trade-off was settled toward never keeping a secret. **Signed off at `ba7a413`:** 465 tests on both Pythons, `./check` all PASS, an independent CLI and hook verification all OK. |
 
 ### End-to-end evidence (real Claude Code, `./try-plugin` flags)
 | Run | Result |
 |---|---|
 | Full suite at `26e004f` (before the release remediation) | 77/81. `e2e/results/ANALYSIS.md` explains the four misses: two are an assertion that predated ISSUE-10, and two are Claude not applying a loaded lesson inside a long prompt. |
 | `learn` and `long-run` at `9e8f3b4` (after the remediation) | 5/6 and 29/31. In the long run, L6 first repeated the exact command that failed in L5. The lesson gate denies that command, and the harness counts the deny as a failed test command. This is inferred from the details and a hook-level replay; the transcript was not kept. |
+| Final runs at `bf801a4` (the code signed off) | remember 10/10, learn 6/6, long-run **31/31**. Earlier at `1274dbc`: clean 7/7, blocked 8/8, ends-by-itself 9/9. |
 | Fresh-clone smoke test at `887e372` | Claude recorded a "never" rule with a block pattern unprompted, reported the stale `CLAUDE.md` lines, and a later forced `git push` was blocked with the rule, its reason, author and date. |
 
 ### Decisions taken during delivery
