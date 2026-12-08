@@ -114,3 +114,70 @@ class DecisionStopTest(GateTest):
         self.prompt("From now on use pnpm")
         self.prompt("Fix the login bug")
         self.assertEqual(self.stop().out, "")
+
+
+class LessonStopTest(DecisionStopTest):
+    def command_fails(self, command: str, error: str = "Exit code 1\nnpm ERR! missing script: test"):
+        r = self.hook("post-tool-use-failure", {"hook_event_name": "PostToolUseFailure", "tool_name": "Bash",
+                                                "tool_input": {"command": command}, "error": error})
+        self.assertEqual(r.code, 0, r)
+
+    def fail_then_fix(self):
+        self.prompt("Run the tests")
+        self.command_fails("npm test")
+        self.ran("pnpm test")
+
+    PAIR = ("`npm test` failed (npm ERR! missing script: test) and `pnpm test` then worked. If that is how "
+            "this project works, record it with nsit learn '<what works>' --why '<what failed>' --failed "
+            "'npm test'; if it was a one-off, say so in one line.")
+
+    def test_stop_with_a_pending_lesson_blocks_once_with_the_pair(self):
+        self.fail_then_fix()
+        answer = self.stop().json()
+        self.assertEqual((answer["decision"], answer["reason"]), ("block", self.PAIR))
+        self.assertEqual(self.session().get("pending_lessons"), [])
+        self.assertEqual(self.stop().out, "")
+        self.prompt("Thanks")
+        self.assertEqual(self.stop().out, "")
+
+    def test_stop_after_nsit_learn_answers_nothing(self):
+        self.fail_then_fix()
+        command = self.approved("nsit learn 'Use pnpm test' --why 'npm test has no test script'")
+        r = self.nsit("learn", "Use pnpm test", "--why", "npm test has no test script",
+                      env={"NSIT_SESSION_ID": "sess-1"})
+        self.assertEqual(r.code, 0, r)
+        self.ran(command)
+        self.assertEqual(self.stop().out, "")
+
+    def test_the_learn_marker_alone_silences_the_lesson_gate(self):
+        self.fail_then_fix()
+        self.ran(self.approved("nsit learn 'Use pnpm test' --why 'npm test has no test script'"))
+        self.assertEqual(self.stop().out, "")
+
+    def test_another_recording_does_not_silence_the_lesson_gate(self):
+        self.fail_then_fix()
+        self.ran(self.approved("nsit remember 'Use pnpm' --why 'reason not given'"))
+        self.assertEqual(self.stop().json()["reason"], self.PAIR)
+
+    def test_a_learn_in_an_earlier_turn_does_not_count(self):
+        self.prompt("first")
+        self.ran(self.approved("nsit learn 'x' --why 'y'"))
+        self.fail_then_fix()
+        self.assertEqual(self.stop().json()["reason"], self.PAIR)
+
+    def test_both_reasons_are_joined(self):
+        self.prompt("From now on use pnpm")
+        self.command_fails("npm test")
+        self.ran("pnpm test")
+        reason = self.stop().json()["reason"]
+        self.assertTrue(reason.startswith("This turn's message looked like a decision"), reason)
+        self.assertTrue(reason.endswith("\n\n" + self.PAIR), reason)
+
+    def test_the_lesson_asked_about_can_still_be_learned_from_its_failure(self):
+        self.fail_then_fix()
+        self.stop()
+        r = self.nsit("learn", "Use pnpm test", "--why", "no test script", "--failed", "npm test",
+                      env={"NSIT_SESSION_ID": "sess-1"})
+        self.assertEqual(r.code, 0, r)
+        (rule,) = self.ledger()["rules"]
+        self.assertEqual((rule["source"]["type"], rule["source"]["command"]), ("failure", "npm test"))
