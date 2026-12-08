@@ -2,7 +2,7 @@
 
 Each module in `nsit.features` defines `register()`, which calls `on(...)` for hook events,
 `command(...)` for CLI subcommands, `rule_option(...)` / `rule_words(...)` / `rule_sentence(...)` to extend
-rules.
+rules and `rule_files(...)` to render rules into files of their own.
 Shared files stay unchanged when a feature is added: a new module is enough.
 """
 from __future__ import annotations
@@ -26,6 +26,7 @@ _commands: dict = {}
 _rule_options: list = []
 _rule_words: list = []
 _rule_sentences: list = []
+_rule_files: list = []
 _loaded = False
 
 
@@ -88,6 +89,20 @@ def rule_sentence(describe: Callable) -> None:
 def rule_sentence_functions() -> list:
     load_features()
     return list(_rule_sentences)
+
+
+def rule_files(render: Callable, locate: Callable) -> None:
+    """Rules kept in files of a feature's own.
+
+    `render(project, data)` rewrites them and returns the files changed; `locate(project, rule)` returns
+    the file a rule renders into, or None when it is not one of the feature's rules.
+    """
+    _rule_files.append((render, locate))
+
+
+def rule_file_functions() -> list:
+    load_features()
+    return list(_rule_files)
 
 
 def load_features() -> None:
