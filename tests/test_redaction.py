@@ -137,6 +137,18 @@ class RedactionTest(ProjectTest):
                 self.nsit("remember", f"The seed is {token} for now", "--why", "x")
                 self.assertNotIn(token, self.ledger()["rules"][-1]["text"])
 
+    def test_session_ids_are_kept(self):
+        sid = "51fd966a-2950-4142-8636-2097daa7ea57"
+        self.hook("user-prompt-submit", {"session_id": sid, "prompt": "we call customers members"})
+        r = self.nsit("remember", f"Call customers members (session {sid})", "--why", "naming",
+                      env={"NSIT_SESSION_ID": sid})
+        self.assertNotIn("looked like a secret", r.out)
+        rule = self.ledger()["rules"][0]
+        self.assertEqual(rule["source"]["session"], sid)
+        self.assertIn(sid, rule["text"])
+        state = next((self.state_dir / "sessions").glob("*.json")).read_text()
+        self.assertIn(sid, state)
+
     def test_a_40_character_hex_sha_stays_redacted(self):
         sha = "3f786850e387550fdab836ed7e6dc881de23001b"
         self.nsit("remember", f"Pin the base image to {sha}", "--why", "x")
