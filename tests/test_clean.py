@@ -99,3 +99,58 @@ class RelatedRuleTest(CleanTest):
     def test_update_does_not_take_the_recording_options(self):
         r = self.nsit("update", "r1", "--force-new")
         self.assertEqual(r.code, 2, r)
+
+
+CLAUDE_MD = """\
+# Project
+
+Use yarn for everything.
+Keep pull requests small.
+
+```sh
+yarn install
+```
+"""
+
+
+class RelatedLineTest(CleanTest):
+    LINES = "Refused: the new rule touches these lines in the instruction files:"
+    ADVICE = ("If the new rule outdates a line, run again with --replaces-line <file>:<line> (the plugin removes "
+              "that line and keeps it in the rule's history), or --force-new.")
+
+    def write(self, rel: str, text: str):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_a_related_line_exits_3_naming_file_and_line_and_stores_nothing(self):
+        self.write("CLAUDE.md", CLAUDE_MD)
+        r = self.remember("Use pnpm, not yarn")
+        self.assertEqual(r.code, 3, r)
+        self.assertIn(self.LINES, r.out)
+        self.assertIn("CLAUDE.md:3: Use yarn for everything.", r.out)
+        self.assertNotIn("CLAUDE.md:7", r.out, "fenced code is not an instruction line")
+        self.assertIn(self.ADVICE, r.out)
+        self.assertFalse(self.ledger_path.exists())
+
+    def test_force_new_keeps_the_rule_and_the_line(self):
+        self.write("CLAUDE.md", CLAUDE_MD)
+        r = self.remember("Use pnpm, not yarn", "--force-new")
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual((self.root / "CLAUDE.md").read_text(), CLAUDE_MD)
+
+    def test_lines_in_other_human_files_count_and_the_plugin_files_do_not(self):
+        self.write("AGENTS.md", "- Run the tests with jest\n")
+        self.write("src/CLAUDE.md", "Run tests with mocha here.\n")
+        self.write(".claude/rules/testing.md",
+                   "---\ndescription: run the tests with jest\npaths: src/**\n---\nSnapshot tests run with jest.\n")
+        self.assertEqual(self.remember("Use vitest for tests", "--force-new").code, 0)
+        r = self.remember("Run the tests with vitest, not jest")
+        self.assertEqual(r.code, 3, r)
+        self.assertIn("AGENTS.md:1: - Run the tests with jest", r.out)
+        self.assertIn("src/CLAUDE.md:1:", r.out)
+        self.assertIn(".claude/rules/testing.md:5:", r.out)
+        self.assertIn("[r1]", r.out, "related rules and related lines are listed together")
+        self.assertNotIn("never-say-it-twice.md", r.out)
+        self.assertNotIn(".claude/rules/testing.md:2", r.out, "frontmatter is not an instruction line")

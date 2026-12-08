@@ -2,16 +2,57 @@
 
 A near-duplicate of an active rule with the same scope confirms that rule instead of adding one. A rule
 related to an active one is refused until it says `--replaces <id>` (the old rule ends, linked both ways)
-or `--force-new`.
+or `--force-new`; one related to a line of a human instruction file (the scanner's file list, which leaves
+out the plugin's own files) is refused until it says `--replaces-line <file>:<line>` or `--force-new`.
 """
 from __future__ import annotations
 
-from .. import cli, ledger, render, similarity
+import re
+
+from .. import cli, ledger, render, scanner, similarity
 from ..redact import redact
 from ..registry import rule_check, rule_words
 
 RELATED_RULES = "Refused: the new rule touches what these active rules say:"
 RULES_ADVICE = "Run again with --replaces <id> if the new rule changes it, or --force-new if both should stay."
+RELATED_LINES = "Refused: the new rule touches these lines in the instruction files:"
+LINES_ADVICE = ("If the new rule outdates a line, run again with --replaces-line <file>:<line> (the plugin removes "
+                "that line and keeps it in the rule's history), or --force-new.")
+SHOWN_LIMIT = 160
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+
+
+def statements(f) -> list:
+    """`(line number, line, [sentences])` of each instruction line of a file: not blank, not a heading,
+    comment, front matter or fenced code. A list item's marker is left out of its sentences."""
+    out, front = [], bool(f.lines) and f.lines[0].strip() == "---"
+    for number, line, fenced in f._walk():
+        if front:
+            front = not (number > 1 and line.strip() == "---")
+            continue
+        text = line.strip()
+        if fenced or not text or text.startswith(("#", "<!--")):
+            continue
+        body = _LIST_MARKER.sub("", text)
+        out.append((number, line, [s for s in _SENTENCE_END.split(body) if s.strip()]))
+    return out
+
+
+def shown(text: str) -> str:
+    """A file's line as the output quotes it: one line, redacted, escaped and short."""
+    text = scanner._printable(redact(" ".join(text.split())))
+    return text if len(text) <= SHOWN_LIMIT else text[: SHOWN_LIMIT - 1] + "…"
+
+
+def related_lines(project, text: str) -> list:
+    """`file:line: text` of every human instruction line related to the text."""
+    found = []
+    for f in scanner.instruction_files(project):
+        for number, line, sentences in statements(f):
+            if any(similarity.related(s, text) for s in sentences):
+                found.append(f"{f.rel}:{number}: {shown(line)}")
+    return found
 
 
 def _scope_key(rule: dict) -> tuple:
@@ -59,11 +100,18 @@ def check(project, data: dict, rule: dict, args):
         _confirm(same, rule)
         notes = [f"Already kept as {same['id']}; confirmed again."]
         return notes + [_replace(old, same) for old in replaced if old is not same]
-    if not replaced and not getattr(args, "force_new", False):
+    force = getattr(args, "force_new", False)
+    refusal = []
+    if not replaced and not force:
         related = [r for r in others if similarity.related(r.get("text", ""), rule["text"])]
         if related:
-            raise cli.Refused("\n".join([RELATED_RULES] + [render.rule_line(r) for r in related]
-                                        + [RULES_ADVICE]))
+            refusal += [RELATED_RULES] + [render.rule_line(r) for r in related] + [RULES_ADVICE]
+    if not force and not getattr(args, "replaces_line", None):
+        lines = related_lines(project, rule["text"])
+        if lines:
+            refusal += [RELATED_LINES] + lines + [LINES_ADVICE]
+    if refusal:
+        raise cli.Refused("\n".join(refusal))
     return [_replace(old, rule) for old in replaced]
 
 
