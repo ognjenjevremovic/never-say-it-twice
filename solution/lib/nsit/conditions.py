@@ -191,7 +191,9 @@ def _merged(repo: Repo, until: dict, start: Start):
         return None  # on the branch itself, its own commits and merges say nothing about it being merged
     # Made on the branch, at a commit of its own: that commit reaching another line is the merge, even a
     # fast-forward with nothing committed after the rule.
-    made_here = until.get("made_on") == branch and until.get("own_tip") is True and bool(start.base)
+    # A detached HEAD (inspecting the tip, bisect) is on no line at all, so it merges nothing.
+    made_here = (until.get("made_on") == branch and until.get("own_tip") is True and bool(start.base)
+                 and bool(repo.branch))
     found_ref = False
     for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
         tip = repo.git("rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
