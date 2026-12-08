@@ -208,10 +208,11 @@ def project_paths(ctx, value) -> list:
     if not isinstance(value, str) or not value.strip():
         return []
     roots = [os.path.realpath(str(ctx.project.root)), os.path.abspath(str(ctx.project.root))]
-    named = os.path.normpath(os.path.join(roots[0], os.path.expanduser(value)))
-    resolved = _inside(os.path.realpath(named), roots[0])
+    joined = os.path.join(roots[0], os.path.expanduser(value))
+    resolved = _inside(os.path.realpath(joined), roots[0])  # follows a symlink before its `..`
     if resolved is None:
         return []
+    named = os.path.normpath(joined)
     lexical = next((rel for rel in (_inside(named, root) for root in roots) if rel), None)
     return [p for p in dict.fromkeys((lexical, resolved)) if p]
 

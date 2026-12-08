@@ -251,6 +251,11 @@ class BlockPathsTest(EnforceTest):
         (self.root / "app").symlink_to("shared")
         self.assertIn("rule r2", self.pre_edit("app/checkout/b.ts")["permissionDecisionReason"])
 
+    def test_dot_dot_after_a_symlink_follows_the_symlink_first(self):
+        (self.root / "src/checkout/sub").mkdir(parents=True)
+        (self.root / "link").symlink_to("src/checkout/sub")
+        self.assertEqual(self.pre_edit(str(self.root) + "/link/../a.ts")["permissionDecision"], "deny")
+
     def test_a_symlink_that_resolves_outside_the_project_is_ignored(self):
         outside = self.tmp / "outside"
         outside.mkdir()
