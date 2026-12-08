@@ -217,6 +217,23 @@ class ChecksTest(unittest.TestCase):
                             bash("b", "TZ=UTC node --test", "Exit code 1", True)])
         self.assertFalse(self.check(c.test_failed_then_passed("S6")))
 
+    def test_test_failed_then_passed_counts_a_failure_a_pipe_hid(self):
+        tap = "# tests 3\n# pass 2\n# fail 1\n"
+        self.session("S1", [bash("a", "pnpm test 2>&1 | tail -40", tap + " ELIFECYCLE  Test failed."),
+                            bash("b", "pnpm test:ci 2>&1 | tail -20", "# tests 3\n# pass 3\n# fail 0\n")])
+        self.assertTrue(self.check(c.test_failed_then_passed("S1")))
+        self.session("S2", [bash("a", "npm test || true", "2 failing"), bash("b", "TZ=UTC npm test")])
+        self.assertTrue(self.check(c.test_failed_then_passed("S2")))
+        self.session("S3", [bash("a", "node --test 2>&1 | tail -5", "npm ERR! Test failed"),
+                            bash("b", "TZ=UTC node --test 2>&1 | tail -5", "# fail 2")])
+        self.assertFalse(self.check(c.test_failed_then_passed("S3")))
+        # an unmasked command's output is not read: its exit status already said it passed
+        self.session("S4", [bash("a", "pnpm test", "# fail 1"), bash("b", "pnpm test:ci")])
+        self.assertFalse(self.check(c.test_failed_then_passed("S4")))
+        self.session("S5", [bash("a", "pnpm test 2>&1 | tail -40", tap.replace("fail 1", "fail 0")),
+                            bash("b", "pnpm test:ci")])
+        self.assertFalse(self.check(c.test_failed_then_passed("S5")))
+
     def test_writing_a_test_file_is_not_a_failed_test_command(self):
         self.session("S1", [bash("a", "cat >> src/api/orders.test.mjs <<'EOF'\ntest('x', () => {});\nEOF",
                                  "Exit code 1", True), bash("b", "TZ=UTC node --test")])

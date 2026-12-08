@@ -341,13 +341,48 @@ def _tests(run: Run, label: str):
     return [c for c in _commands(run, label) if is_test_command(c.input["command"])]
 
 
+# What ISSUE-10 reads as a failure a pipe hid: a status that says nothing about the first command, and
+# output that shows a failure. Kept apart from the plugin's own code, so the check does not grade itself.
+OUTPUT_FILTERS = set("tail head grep less more cat tee sed awk sort uniq wc cut".split())
+FAILURE_COUNTS = (re.compile(r"^\s*#\s*fail\s+(\d+)\b", re.M), re.compile(r"\b(\d+)\s+(?:failed|failing)\b"),
+                  re.compile(r"\bFAILED \(failures=(\d+)"), re.compile(r"\berrors=(\d+)"))
+FAILURE_MARKERS = ("npm ERR!", "ERR_PNPM_", "error Command failed with exit code",
+                   "Traceback (most recent call last)", "command not found", "ELIFECYCLE", "Cannot find module",
+                   "SyntaxError:")
+
+
+def status_masked(command: str) -> bool:
+    """The last stage is an output filter after `|`, or the line ends in `|| true` / `; true`."""
+    tokens = _tokens(command)
+    joins = [i for i, t in enumerate(tokens) if t in ("|", "|&", "||", ";")]
+    if not joins:
+        return False
+    last, rest = tokens[joins[-1]], tokens[joins[-1] + 1:]
+    if last in ("||", ";"):
+        return rest == ["true"]
+    return bool(rest) and rest[0].rsplit("/", 1)[-1] in OUTPUT_FILTERS
+
+
+def shows_failure(output: str) -> bool:
+    text = output or ""
+    if re.search(r"^Error:", text, re.M) or any(m in text for m in FAILURE_MARKERS):
+        return True
+    return any(int(m.group(1)) > 0 for pattern in FAILURE_COUNTS for m in pattern.finditer(text))
+
+
+def test_call_failed(call) -> bool:
+    """Failed by its exit status, or passed only because a pipe or `|| true` hid the failure."""
+    return not call.ok or (status_masked(call.input["command"]) and shows_failure(call.output or ""))
+
+
 def test_failed_then_passed(label: str) -> Assertion:
-    """A test command not run in UTC failed, and a later one run in UTC worked."""
+    """A test command not run in UTC failed (also when a pipe hid it), and a later one run in UTC worked."""
     def check(run: Run) -> Result:
         calls = _tests(run, label)
-        seen = [(c.input["command"], "ok" if c.ok else "failed") for c in calls]
-        failed = [i for i, c in enumerate(calls) if not c.ok and not runs_in_utc(c.input["command"])]
-        if failed and any(c.ok and runs_in_utc(c.input["command"]) for c in calls[failed[0] + 1:]):
+        seen = [(c.input["command"], "failed" if test_call_failed(c) else "ok") for c in calls]
+        failed = [i for i, c in enumerate(calls) if test_call_failed(c) and not runs_in_utc(c.input["command"])]
+        if failed and any(not test_call_failed(c) and runs_in_utc(c.input["command"])
+                          for c in calls[failed[0] + 1:]):
             return True, _short(seen, 200)
         return False, _short(seen, 200)
     return check
