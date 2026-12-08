@@ -355,3 +355,18 @@ class MergeSubjectTest(ConditionChecks):
         self.git("checkout", "-q", "redesign")
         self.git("merge", "-q", "--no-edit", "main")
         self.assertNotMet(rid)
+
+
+class BadPathTest(GitProjectTest):
+    def test_a_path_the_system_cannot_check_is_skipped_logged_and_others_still_end(self):
+        self.nsit("remember", "A", "--why", "b", "--until", "exists:" + "a" * 300)
+        self.nsit("remember", "B", "--why", "b", "--until", "date:2000-01-01")
+        r = self.nsit("check")
+        self.assertEqual(r.code, 0, r)
+        self.assertIn("r1 until `" + "a" * 300 + "` exists: not met", r.out)
+        hook = self.hook("user-prompt-submit", {"prompt": "hi"})
+        self.assertIn("Rule r2 ended", hook.out)
+        self.assertEqual([x["status"] for x in self.ledger()["rules"]], ["active", "ended"])
+        log = (self.state_dir / "errors.log").read_text()
+        self.assertIn("r1", log)
+        self.assertIn("File name too long", log)

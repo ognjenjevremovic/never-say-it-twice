@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 from datetime import datetime, timezone
 
 from .paths import Project
+from .persist import log_error
 from . import patterns
 
 _BRANCH = re.compile(r"^[A-Za-z0-9_][\w./-]*$")
@@ -235,7 +237,12 @@ def _date(project: Project, until: dict):
 
 
 def _path(project: Project, value: str):
-    return (project.root / value).exists() or (project.root / value).is_symlink()
+    """Does it exist (a dangling symlink counts)? Raises OSError when the system cannot tell."""
+    try:
+        os.lstat(str(project.root / value))
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
 
 
 _CHECKS = {
@@ -271,3 +278,6 @@ def check(project: Project, rule: dict):
         return test(project, until)
     except (ValueError, AttributeError, TypeError):
         return None  # a hand-edited condition that no longer parses is simply not met
+    except OSError as exc:
+        log_error(project, f"condition of {rule.get('id')}", exc)
+        return None
