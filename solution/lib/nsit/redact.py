@@ -111,10 +111,12 @@ def _said_value(value: str, explicit: bool, words=_PROSE):
 def _redact_said(m) -> str:
     explicit = bool(_EXPLICIT.search(m.group(2)))
     if m.group(2).isspace() or not (explicit or "," in m.group(2)):
-        # Only a space before it ("use password X", "unexpected token '='"): a credential must look
-        # like one, unquoted, with a letter and a digit.
+        # Only a space before it ("use password X"): it must look like a credential, not a name such as
+        # `get secret app1-tls`, `token v1beta1` or `unexpected token '='`: unquoted, a letter and a digit,
+        # and mixed case or 12+ characters (REVIEW-12 P3).
         core = m.group(3).rstrip(_TRAILING)
-        if not re.fullmatch(r"(?=[^\"']*[A-Za-z])(?=[^\"']*[0-9])[^\"']{6,}", core):
+        if not (re.fullmatch(r"(?=[^\"']*[A-Za-z])(?=[^\"']*[0-9])[^\"']{6,}", core)
+                and (len(core) >= 12 or (re.search(r"[A-Z]", core) and re.search(r"[a-z]", core)))):
             return m.group(0)
     first = _said_value(m.group(3), explicit)
     if first is None:

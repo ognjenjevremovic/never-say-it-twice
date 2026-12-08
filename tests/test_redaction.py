@@ -315,6 +315,10 @@ class OtherWordingsTest(ProjectTest):
         "Tokens were revoked, then reissued",
         "SyntaxError: Unexpected token '=' in config.js",
         "Parse error: unexpected token \"{\" at line 3",
+        # names that only follow a secret word (REVIEW-12 P3)
+        "Inspect it with kubectl get secret app1-tls -o yaml",
+        "Use token v1beta1 endpoints only.",
+        "the password field1 must be hidden",
     ]
 
     def test_each_form_never_reaches_a_written_file(self):

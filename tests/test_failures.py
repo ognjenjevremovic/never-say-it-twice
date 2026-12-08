@@ -448,6 +448,20 @@ class RelatedCommandLessonTest(FailureTest):
                 self.assertEqual(self.attempt(command, "s5"), {})
 
 
+class DifferentCommandsStayDifferentTest(FailureTest):
+    """A resource name after a secret word is not redacted, so two commands never share a key (REVIEW-12 P3)."""
+
+    def test_a_lesson_from_one_secret_name_does_not_claim_another(self):
+        self.command_fails("kubectl get secret app1-tls -o yaml", "Exit code 1\nError from server (NotFound)")
+        r = self.nsit("learn", "Create the TLS secret first", "--why", "it is not there yet",
+                      "--failed", "kubectl get secret app1-tls -o yaml", env={"NSIT_SESSION_ID": "sess-1"})
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(self.ledger()["rules"][0]["source"]["command"], "kubectl get secret app1-tls -o yaml")
+        r = self.hook("pre-tool-use", self.bash_event("kubectl get secret billing2-db -o yaml", session="s2"))
+        reason = r.json()["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertTrue(reason.startswith("A related command failed here before"), reason)
+
+
 class LongCommandTest(FailureTest):
     PREFIX = "docker run --rm -v /src:/src -w /src " + "-e FLAG_NUMBER_X=1 " * 12 + "node:20 pnpm run test:unit -- "
 
