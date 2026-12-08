@@ -1,4 +1,16 @@
-"""Learn from failed Bash commands: keep them, pair them with the fix, and count them across sessions."""
+"""Learn from failed Bash commands: keep them, pair them with the fix, and count them across sessions.
+
+Session state this feature keeps (`nsit.state`; every list holds at most 10 entries, oldest first,
+every string redacted; `command` texts are capped at 200 characters for display, and `key` is the
+16-hex-digit `command_key` of the whole command, which is what matching uses):
+- `pending_failures`: `[{command, key, signature, at}]`, failed Bash commands not yet fixed or learned.
+  `signature` is the error's first line (at most 160 characters); `at` is UTC ISO-8601.
+- `pending_lessons`: `[{failed, key, signature, fixed}]`, a failed command and the related command
+  that then worked, one entry per failed command. `nsit learn` empties it.
+- `notified_failures`: `[{command, key, signature}]`, the repeated failures the session-start notice named.
+- `lessons_shown`: `[rule id]`, lessons already used to deny a command this session.
+Read them through `pending_failures()` and `pending_lessons()`.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -18,6 +30,21 @@ PENDING_LIMIT = 10
 SESSIONS_LIMIT = 10
 LEDGER_LIMIT = 50
 _EXIT_LINE = re.compile(r"^Exit code -?\d+$")
+
+
+def pending_failures(project, session_id) -> list:
+    """`[{command, key, signature, at}]`, oldest first: the session's failed commands not yet fixed."""
+    return list(state.load(project, session_id).get("pending_failures") or [])
+
+
+def pending_lessons(project, session_id) -> list:
+    """`[{failed, key, signature, fixed}]`, oldest first: fail-then-fix pairs waiting for `nsit learn`."""
+    return list(state.load(project, session_id).get("pending_lessons") or [])
+
+
+def clear_pending_lessons(project, session_id) -> None:
+    """Forget the session's fail-then-fix pairs, e.g. once Claude was asked about them."""
+    state.update(project, session_id, lambda data: data.update(pending_lessons=[]))
 
 
 def clip(text: str, limit: int) -> str:
@@ -151,7 +178,7 @@ def pair_fix(ctx):
         data["pending_failures"] = keep
         data["pending_lessons"] = lessons[-PENDING_LIMIT:]
 
-    if state.load(ctx.project, ctx.session_id).get("pending_failures"):
+    if pending_failures(ctx.project, ctx.session_id):
         state.update(ctx.project, ctx.session_id, change)
     return None
 

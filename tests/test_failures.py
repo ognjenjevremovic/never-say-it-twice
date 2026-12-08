@@ -4,7 +4,13 @@ import json
 import re
 import subprocess
 
-from tests.support import NSIT, CHECK_SECRET_RE, ProjectTest, base_env
+import sys
+
+from tests.support import NSIT, REPO, CHECK_SECRET_RE, ProjectTest, base_env
+
+sys.path.insert(0, str(REPO / "solution" / "lib"))
+from nsit import paths  # noqa: E402
+from nsit.features import failures as feature  # noqa: E402
 
 # Built at runtime so this file never matches ./check's secret scan.
 TOKEN = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
@@ -171,6 +177,25 @@ class PairFixTest(FailureTest):
         raw = (self.state_dir / "sessions" / "sess-1.json").read_text()
         self.assertIn("pnpm publish", raw)
         self.assertNotIn(TOKEN, raw)
+
+
+class PendingAccessorTest(FailureTest):
+    """The public reads ISSUE-07's Stop gate uses."""
+
+    def test_reads_pending_lessons_and_failures_and_clears_lessons(self):
+        project = paths.Project(self.root)
+        self.assertEqual((feature.pending_lessons(project, "sess-1"), feature.pending_failures(project, None)),
+                         ([], []))
+        self.command_fails("npm test")
+        self.command_fails("git push", "Exit code 1\nrejected")
+        self.work("pnpm test")
+        (lesson,) = feature.pending_lessons(project, "sess-1")
+        self.assertEqual((lesson["failed"], lesson["signature"], lesson["fixed"]),
+                         ("npm test", "npm ERR! missing script: test", "pnpm test"))
+        self.assertEqual([f["command"] for f in feature.pending_failures(project, "sess-1")], ["git push"])
+        feature.clear_pending_lessons(project, "sess-1")
+        self.assertEqual(feature.pending_lessons(project, "sess-1"), [])
+        self.assertEqual(len(feature.pending_failures(project, "sess-1")), 1)
 
 
 class LearnTest(FailureTest):
