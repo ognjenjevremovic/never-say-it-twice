@@ -14,7 +14,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from . import ledger
+from . import globs, ledger
 from .paths import RULE_FILE, Project
 
 SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", ".venv", "venv", "target"}
@@ -315,48 +315,6 @@ def missing_make_targets(scan: Scan) -> list:
     return out
 
 
-def _glob_regex(glob: str) -> str:
-    glob = re.sub(r"\*{3,}", "**", glob)
-    out, i = [], 0
-    while i < len(glob):
-        if glob.startswith("**/", i):
-            out.append("(?:.*/)?")
-            i += 3
-        elif glob.startswith("**", i):
-            out.append(".*")
-            i += 2
-        elif glob[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif glob[i] == "?":
-            out.append("[^/]")
-            i += 1
-        else:
-            out.append(re.escape(glob[i]))
-            i += 1
-    return "".join(out)
-
-
-def _local_matches(path: str, globs) -> bool:
-    """A small stand-in for `nsit.globs.matches`: `*`, `?`, `**`, a trailing `/`, and no-`/` at any depth."""
-    for glob in globs:
-        glob = glob.strip().lstrip("/")
-        if glob.endswith("/"):
-            glob += "**"
-        pattern = _glob_regex(glob)
-        if "/" not in glob:
-            pattern = "(?:.*/)?" + pattern
-        if re.fullmatch(pattern, path):
-            return True
-    return False
-
-
-try:
-    from .globs import matches as _matches
-except ImportError:  # the shared matcher comes with the scope feature
-    _matches = _local_matches
-
-
 def _rule_location(scan: Scan, rule: dict):
     from . import render
 
@@ -373,16 +331,16 @@ def _rule_location(scan: Scan, rule: dict):
 def rules_matching_no_file(scan: Scan) -> list:
     out = []
     for rule in ledger.active(scan.data):
-        globs = [g for g in ((rule.get("scope") or {}).get("paths") or []) if isinstance(g, str)]
-        if not globs:
+        patterns = [g for g in ((rule.get("scope") or {}).get("paths") or []) if isinstance(g, str)]
+        if not patterns:
             continue
         try:
-            if any(_matches(path, globs) for path in scan.all_files):
+            if any(globs.matches(path, patterns) for path in scan.all_files):
                 continue
         except (ValueError, re.error):
             continue  # a hand-edited glob that does not parse is the scope feature's to report
         file, line = _rule_location(scan, rule)
-        listed = ", ".join(f"`{g}`" for g in globs)
+        listed = ", ".join(f"`{g}`" for g in patterns)
         out.append(finding(
             file, line, f"rule {rule['id']} applies to {listed}, which match no file",
             f"Move it with `nsit update {rule['id']} --paths '<glob>'` or end it with "

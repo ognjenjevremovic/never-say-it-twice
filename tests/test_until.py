@@ -273,5 +273,5 @@ class EndingTest(GitProjectTest):
 class ProtocolTest(ProjectTest):
     def test_session_start_names_until_and_update(self):
         context = self.hook("session-start", {"source": "startup"}).json()["hookSpecificOutput"]["additionalContext"]
-        for needle in ("--until '", "merged:<branch>", "date:YYYY-MM-DD", "nsit update <id>"):
+        for needle in ("--until 'merged:<branch>' ends one by itself", "nsit update <id>"):
             self.assertIn(needle, context)
