@@ -159,7 +159,7 @@ def _count_breaks(ctx, rule_ids: list, command: str) -> tuple:
                 continue
             enforce = rule["enforce"]
             enforce["breaks"] = int(enforce.get("breaks") or 0) + 1
-            ledger.history(rule, "broken", redact(ledger.cap(command, COMMAND_LIMIT)))
+            ledger.history(rule, "broken", ledger.cap(redact(command), COMMAND_LIMIT))
             if enforce["breaks"] >= ESCALATE_AT:
                 enforce["mode"] = "block"
                 ledger.history(rule, "escalated", f"broken {enforce['breaks']} times; now blocked")
