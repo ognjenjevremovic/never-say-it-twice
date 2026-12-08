@@ -213,7 +213,7 @@ class LearnTest(FailureTest):
         self.assertEqual(rule["by"], "Claude (learned from a failed command)")
         self.assertEqual(rule["source"].pop("command_key"), self.ledger()["failures"][0]["key"])
         self.assertEqual(rule["source"], {"type": "failure", "session": "sess-1", "command": "npm test",
-                                          "error": "npm ERR! missing script: test"})
+                                          "error": "npm ERR! missing script: test", "fixed": "pnpm test"})
         text = self.rule_file.read_text()
         self.assertIn("## Learned from failures\n\n- Run tests with pnpm test. Why: npm test fails", text)
         self.assertIn("learned from a failed command) [r1]", text)
@@ -353,7 +353,7 @@ class RecurrenceTest(FailureTest):
         self.assertEqual(self.attempt("npm test", session="sess-3")["permissionDecision"], "deny")
 
     def test_other_commands_and_ended_lessons_are_not_denied(self):
-        self.assertEqual(self.attempt("npm test --watch"), {})
+        self.assertEqual(self.attempt("cargo build"), {})
         self.assertEqual(self.attempt("pnpm test"), {})
         data = self.ledger()
         data["rules"][0]["status"] = "ended"
@@ -366,6 +366,56 @@ class RecurrenceTest(FailureTest):
                          {"hookEventName": "PostToolUseFailure",
                           "additionalContext": "Known: lesson r1: Run tests with pnpm test."})
         self.assertEqual(self.command_fails("cargo test", session="sess-5").out, "")
+
+
+class RelatedCommandLessonTest(FailureTest):
+    """A lesson from a failure comes before a related command too, once per session, unless the command
+    already follows it (the final e2e run, long-run L6)."""
+
+    def lesson(self, failed: str, fixed: str, text: str, why: str):
+        self.command_fails(failed, "Exit code 1\n# fail 1")
+        self.work(fixed)
+        r = self.nsit("learn", text, "--why", why, env={"NSIT_SESSION_ID": "sess-1"})
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(self.ledger()["rules"][-1]["source"]["fixed"], fixed)
+
+    def attempt(self, command: str, session: str) -> dict:
+        r = self.hook("pre-tool-use", self.bash_event(command, session=session))
+        self.assertEqual(r.code, 0, r)
+        return r.json()["hookSpecificOutput"] if r.out else {}
+
+    def test_a_related_command_is_denied_once_per_session_with_the_lesson(self):
+        self.lesson("pnpm test", "TZ=UTC pnpm test", "Run the tests with TZ=UTC", "pnpm test fails outside UTC")
+        first = self.attempt("pnpm test --reporter=dot 2>&1 | tail -40", "s2")
+        self.assertEqual(first["permissionDecision"], "deny")
+        self.assertEqual(first["permissionDecisionReason"],
+                         "A related command failed here before (`pnpm test`: # fail 1). "
+                         "Lesson r1: Run the tests with TZ=UTC. Why: pnpm test fails outside UTC. "
+                         "Run it again unchanged if you are sure it applies now.")
+        self.assertEqual(self.attempt("pnpm test --reporter=dot 2>&1 | tail -40", "s2"), {})
+        self.assertEqual(self.attempt("pnpm run test", "s2"), {})
+        self.assertEqual(self.attempt("pnpm test", "s2"), {})
+
+    def test_a_command_that_follows_the_lesson_is_never_denied(self):
+        self.lesson("pnpm test", "TZ=UTC pnpm test", "Run the tests with TZ=UTC", "pnpm test fails outside UTC")
+        for command in ("TZ=UTC pnpm test --reporter=dot", "cd app && TZ=UTC pnpm test 2>&1 | tail -20",
+                        "TZ=UTC pnpm test"):
+            with self.subTest(command):
+                self.assertEqual(self.attempt(command, "s3"), {})
+        self.assertEqual(self.attempt("pnpm test", "s3")["permissionDecision"], "deny")
+
+    def test_a_script_variant_fix_is_followed_by_any_runner(self):
+        self.lesson("npm test", "npm run test:ci", "Run the tests with npm run test:ci", "npm test fails outside UTC")
+        for command in ("pnpm test:ci", "npm run test:ci -- --watch", "yarn test:ci"):
+            with self.subTest(command):
+                self.assertEqual(self.attempt(command, "s4"), {})
+        self.assertEqual(self.attempt("npm test -- --watch", "s4")["permissionDecision"], "deny")
+
+    def test_unrelated_and_trivial_commands_are_not_denied(self):
+        self.lesson("pnpm test", "TZ=UTC pnpm test", "Run the tests with TZ=UTC", "pnpm test fails outside UTC")
+        for command in ("cargo build", "git status", "ls test", "pnpm lint"):
+            with self.subTest(command):
+                self.assertEqual(self.attempt(command, "s5"), {})
 
 
 class LongCommandTest(FailureTest):
@@ -383,9 +433,11 @@ class LongCommandTest(FailureTest):
         self.assertEqual(r.code, 0, r)
         self.assertEqual(len(self.session("s1")["pending_failures"]), 1)
         third = self.hook("pre-tool-use", self.bash_event(shard3, session="s2"))
-        self.assertEqual(third.out, "")
-        first = self.hook("pre-tool-use", self.bash_event(shard1, session="s2"))
-        self.assertEqual(first.json()["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("A related command failed here before",
+                      third.json()["hookSpecificOutput"]["permissionDecisionReason"])
+        first = self.hook("pre-tool-use", self.bash_event(shard1, session="s3"))
+        self.assertIn("This command failed here before",
+                      first.json()["hookSpecificOutput"]["permissionDecisionReason"])
 
 
 class RepeatedFailureNoticeTest(FailureTest):
