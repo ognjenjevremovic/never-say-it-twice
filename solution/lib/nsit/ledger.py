@@ -38,7 +38,12 @@ def load(project: Project) -> dict:
 
 @contextmanager
 def transaction(project: Project):
-    """Load the ledger under an exclusive lock, yield it, and save it atomically if it changed."""
+    """Load the ledger under an exclusive lock and yield it; save it atomically if it changed.
+
+    The rule files are rebuilt before the lock is released, so they always match the saved ledger.
+    """
+    from . import render
+
     state = persist.ensure_state(project)
     with open(state / "memory.lock", "a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
@@ -48,6 +53,7 @@ def transaction(project: Project):
             yield data
             if json.dumps(data, sort_keys=True) != before:
                 persist.write_json(project, project.ledger, data)
+            render.render(project, persist.redact_all(data))
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 

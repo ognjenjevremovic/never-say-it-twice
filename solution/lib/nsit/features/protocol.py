@@ -1,7 +1,7 @@
 """Session start: bring the rule files up to date and tell Claude how memory works here."""
 from __future__ import annotations
 
-from .. import ledger, persist, render, state
+from .. import ledger, persist, state
 from ..paths import LEDGER, RULE_FILE
 from ..registry import on
 
@@ -26,7 +26,8 @@ nsit help lists every option."""
 def refresh(ctx):
     persist.ensure_state(ctx.project)
     state.prune(ctx.project)
-    render.render(ctx.project, ledger.load(ctx.project))
+    with ledger.transaction(ctx.project):
+        pass  # a transaction re-renders the rule files under the ledger lock
     return None
 
 
