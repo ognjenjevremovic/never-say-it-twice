@@ -131,8 +131,10 @@ class PairFixTest(FailureTest):
         r = self.work("pnpm test")
         self.assertEqual(r.out, "")
         state = self.session()
-        self.assertEqual(state["pending_lessons"], [
-            {"failed": "npm test", "signature": "npm ERR! missing script: test", "fixed": "pnpm test"}])
+        (lesson,) = state["pending_lessons"]
+        self.assertRegex(lesson.pop("key"), r"^[0-9a-f]{16}$")
+        self.assertEqual(lesson, {"failed": "npm test", "signature": "npm ERR! missing script: test",
+                                  "fixed": "pnpm test"})
         self.assertEqual([p["command"] for p in state["pending_failures"]], ["cargo build"])
 
     def test_unrelated_or_trivial_success_leaves_the_failure_pending(self):
@@ -184,6 +186,7 @@ class LearnTest(FailureTest):
         (rule,) = self.ledger()["rules"]
         self.assertEqual(rule["kind"], "lesson")
         self.assertEqual(rule["by"], "Claude (learned from a failed command)")
+        self.assertEqual(rule["source"].pop("command_key"), self.ledger()["failures"][0]["key"])
         self.assertEqual(rule["source"], {"type": "failure", "session": "sess-1", "command": "npm test",
                                           "error": "npm ERR! missing script: test"})
         text = self.rule_file.read_text()
@@ -244,7 +247,9 @@ class LearnTest(FailureTest):
         self.command_fails("git push", "Exit code 1\nrejected: non-fast-forward")
         r = self.learn("Pull with rebase first", "--why", "the remote moved on", "--failed", "git  push")
         self.assertEqual(r.code, 0, r)
-        self.assertEqual(self.ledger()["rules"][0]["source"],
+        source = self.ledger()["rules"][0]["source"]
+        self.assertRegex(source.pop("command_key"), r"^[0-9a-f]{16}$")
+        self.assertEqual(source,
                          {"type": "failure", "session": "sess-1", "command": "git push",
                           "error": "rejected: non-fast-forward"})
         self.assertEqual([p["command"] for p in self.session()["pending_failures"]], ["npm test"])
@@ -324,6 +329,26 @@ class RecurrenceTest(FailureTest):
                          {"hookEventName": "PostToolUseFailure",
                           "additionalContext": "Known: lesson r1: Run tests with pnpm test."})
         self.assertEqual(self.command_fails("cargo test", session="sess-5").out, "")
+
+
+class LongCommandTest(FailureTest):
+    PREFIX = "docker run --rm -v /src:/src -w /src " + "-e FLAG_NUMBER_X=1 " * 12 + "node:20 pnpm run test:unit -- "
+
+    def test_long_commands_that_differ_after_the_cap_are_different_failures(self):
+        shard1, shard3 = self.PREFIX + "--shard=1/4", self.PREFIX + "--shard=3/4"
+        self.assertGreater(len(self.PREFIX), 200)
+        self.command_fails(shard1, session="s1")
+        self.command_fails(shard3, session="s1")
+        self.assertEqual(len(self.failures()), 2)
+        self.assertEqual(len(self.session("s1")["pending_failures"]), 2)
+        r = self.nsit("learn", "Run shard 1 with more memory", "--why", "it runs out of memory",
+                      "--failed", shard1, env={"NSIT_SESSION_ID": "s1"})
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(len(self.session("s1")["pending_failures"]), 1)
+        third = self.hook("pre-tool-use", self.bash_event(shard3, session="s2"))
+        self.assertEqual(third.out, "")
+        first = self.hook("pre-tool-use", self.bash_event(shard1, session="s2"))
+        self.assertEqual(first.json()["hookSpecificOutput"]["permissionDecision"], "deny")
 
 
 class RepeatedFailureNoticeTest(FailureTest):

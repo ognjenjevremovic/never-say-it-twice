@@ -1,11 +1,13 @@
 """Learn from failed Bash commands: keep them, pair them with the fix, and count them across sessions."""
 from __future__ import annotations
 
+import hashlib
 import re
 import shlex
 
 from .. import ledger, persist, state
 from ..cli import UsageError
+from ..redact import redact
 from ..registry import command, on
 from . import remember
 from ..related import is_plugin_call, normalise, related, shared_words
@@ -21,6 +23,17 @@ _EXIT_LINE = re.compile(r"^Exit code -?\d+$")
 def clip(text: str, limit: int) -> str:
     """Redact first, then cap, so a cap never cuts a secret in half."""
     return ledger.cap(state.excerpt(text), limit)
+
+
+def command_key(command: str) -> str:
+    """Identifies a whole command, however long: a hash of the full command, redacted and normalised.
+    The stored command text is capped for display, so it cannot tell long commands apart."""
+    return hashlib.sha256(normalise(redact(normalise(command))).encode("utf-8")).hexdigest()[:16]
+
+
+def key_of(item: dict, key_field: str = "key", command_field: str = "command") -> str:
+    """The key an entry was stored with; entries from before keys existed fall back to their text."""
+    return item.get(key_field) or command_key(item.get(command_field) or "")
 
 
 def signature(error: str) -> str:
@@ -51,11 +64,11 @@ def _sentence(text: str) -> str:
 
 def lesson_for(project, command: str) -> dict | None:
     """The newest active lesson learned from this very command."""
-    wanted = normalise(clip(command, COMMAND_LIMIT))
+    wanted = command_key(command)
     for rule in reversed(ledger.active(ledger.load(project))):
         source = rule.get("source") or {}
         if (rule.get("kind") == "lesson" and source.get("type") == "failure"
-                and normalise(source.get("command") or "") == wanted):
+                and key_of(source, "command_key") == wanted):
             return rule
     return None
 
@@ -80,12 +93,12 @@ def keep_failure(ctx):
     command = bash_command(ctx)
     if command is None or ctx.event.get("is_interrupt") is True:
         return None
-    entry = {"command": clip(command, COMMAND_LIMIT), "signature": signature(ctx.event.get("error") or ""),
-             "at": persist.utc_now()}
+    entry = {"command": clip(command, COMMAND_LIMIT), "key": command_key(command),
+             "signature": signature(ctx.event.get("error") or ""), "at": persist.utc_now()}
 
     def change(data):
         pending = [p for p in data.get("pending_failures") or []
-                   if (p.get("command"), p.get("signature")) != (entry["command"], entry["signature"])]
+                   if (key_of(p), p.get("signature")) != (entry["key"], entry["signature"])]
         data["pending_failures"] = (pending + [entry])[-PENDING_LIMIT:]
 
     state.update(ctx.project, ctx.session_id, change)
@@ -99,10 +112,11 @@ def keep_failure(ctx):
 def count_failure(project, session_id, entry: dict) -> None:
     with ledger.transaction(project) as data:
         failures = data["failures"]
-        key = (entry["command"], entry["signature"])
-        found = next((f for f in failures if (f.get("command"), f.get("signature")) == key), None)
+        wanted = (entry["key"], entry["signature"])
+        found = next((f for f in failures if (key_of(f), f.get("signature")) == wanted), None)
         if found is None:
-            found = {"command": entry["command"], "signature": entry["signature"], "count": 0, "sessions": []}
+            found = {"command": entry["command"], "key": entry["key"], "signature": entry["signature"],
+                     "count": 0, "sessions": []}
         else:
             failures.remove(found)
         found["count"] = int(found.get("count") or 0) + 1
@@ -120,7 +134,7 @@ def pair_fix(ctx):
     command = bash_command(ctx)
     if command is None:
         return None
-    fixed = clip(command, COMMAND_LIMIT)
+    fixed, fixed_key = clip(command, COMMAND_LIMIT), command_key(command)
 
     def change(data):
         pending = data.get("pending_failures") or []
@@ -129,12 +143,13 @@ def pair_fix(ctx):
         lessons = data.get("pending_lessons") or []
         keep = []
         for failure in pending:
-            failed = failure.get("command") or ""
-            if normalise(failed) == normalise(fixed):
+            failed, key = failure.get("command") or "", key_of(failure)
+            if key == fixed_key:
                 continue  # the same command works now: the code changed, not the command
             if related(failed, fixed):
-                lessons = [l for l in lessons if l.get("failed") != failed]
-                lessons.append({"failed": failed, "signature": failure.get("signature") or "", "fixed": fixed})
+                lessons = [l for l in lessons if key_of(l, "key", "failed") != key]
+                lessons.append({"failed": failed, "key": key, "signature": failure.get("signature") or "",
+                                "fixed": fixed})
             else:
                 keep.append(failure)
         data["pending_failures"] = keep
@@ -151,17 +166,18 @@ NOTICE_LIMIT = 3
 def repeated_failures(ctx):
     """Failures seen in two or more sessions that no active lesson explains."""
     data = ledger.load(ctx.project)
-    learned = {normalise((r.get("source") or {}).get("command") or "")
-               for r in ledger.active(data) if r.get("kind") == "lesson"}
+    learned = {key_of(r.get("source") or {}, "command_key")
+               for r in ledger.active(data) if r.get("kind") == "lesson" and (r.get("source") or {}).get("command")}
     repeated = [f for f in data.get("failures") or []
                 if int(f.get("count") or 0) >= 2 and len(f.get("sessions") or []) >= 2
-                and normalise(f.get("command") or "") not in learned]
+                and key_of(f) not in learned]
     repeated.sort(key=lambda f: (len(f.get("sessions") or []), f.get("last") or ""), reverse=True)
     shown = repeated[:NOTICE_LIMIT]
     if not shown:
         return None
     state.update(ctx.project, ctx.session_id, lambda data: data.update(notified_failures=[
-        {"command": f.get("command") or "", "signature": f.get("signature") or ""} for f in shown]))
+        {"command": f.get("command") or "", "key": key_of(f), "signature": f.get("signature") or ""}
+        for f in shown]))
     return {"context": "\n".join(
         f"`{f.get('command')}` failed in {len(f.get('sessions') or [])} sessions ({f.get('signature')}) "
         "and no lesson explains it. When you find how it works here, record it with "
@@ -184,17 +200,17 @@ def configure_learn(parser) -> None:
 def _candidates(data: dict) -> tuple:
     """Failures a lesson in this session can explain, oldest first, as `{command, signature}`: those the
     session-start notice named, then pending failures, then pending lessons. Also returns the pending ones."""
-    pending = [{"command": f.get("command") or "", "signature": f.get("signature") or ""}
+    pending = [{"command": f.get("command") or "", "key": key_of(f), "signature": f.get("signature") or ""}
                for f in data.get("pending_failures") or []]
-    pending += [{"command": l.get("failed") or "", "signature": l.get("signature") or ""}
-                for l in data.get("pending_lessons") or []]
-    notified = [{"command": f.get("command") or "", "signature": f.get("signature") or ""}
+    pending += [{"command": l.get("failed") or "", "key": key_of(l, "key", "failed"),
+                 "signature": l.get("signature") or ""} for l in data.get("pending_lessons") or []]
+    notified = [{"command": f.get("command") or "", "key": key_of(f), "signature": f.get("signature") or ""}
                 for f in data.get("notified_failures") or []]
 
     def unique(items):
         seen, out = set(), []
         for item in reversed(items):
-            key = normalise(item["command"])
+            key = item["key"]
             if item["command"] and key not in seen:
                 seen.add(key)
                 out.append(item)
@@ -207,12 +223,12 @@ def _named_failure(project, failed: str, candidates: list) -> dict:
     """The kept failure `--failed` names, matched after redaction, or a usage error."""
     if not failed.strip() or "\n" in failed or "\r" in failed:
         raise UsageError("nsit learn: --failed takes the one-line command that failed")
-    wanted = normalise(clip(failed, COMMAND_LIMIT))
+    wanted = command_key(failed)
     known = candidates + sorted(ledger.load(project).get("failures") or [], key=lambda f: f.get("last") or "")
     for item in reversed(known):
-        if normalise(item.get("command") or "") == wanted:
-            return {"command": item.get("command"), "signature": item.get("signature") or ""}
-    raise UsageError(f"nsit learn: --failed {wanted!r} matches no failed command kept here; name it as it ran "
+        if key_of(item) == wanted:
+            return {"command": item.get("command"), "key": wanted, "signature": item.get("signature") or ""}
+    raise UsageError(f"nsit learn: --failed {clip(failed, COMMAND_LIMIT)!r} matches no failed command kept here; name it as it ran "
                      "(as the session-start notice shows it), or leave --failed out to keep a chat lesson")
 
 
@@ -236,7 +252,8 @@ def run_learn(args, project) -> int:
     else:
         failure = _explained_failure(args, candidates, pending)
     if failure is not None:
-        source = {"type": "failure", "session": sid, "command": failure["command"], "error": failure["signature"]}
+        source = {"type": "failure", "session": sid, "command": failure["command"],
+                  "command_key": failure["key"], "error": failure["signature"]}
     else:
         source = {"type": "chat", "session": sid}
     if (args.quote or "").strip():
@@ -245,13 +262,13 @@ def run_learn(args, project) -> int:
         args.by = LEARNED_BY
     code = remember.keep(project, "lesson", args, source)
     if code == 0 and sid:
-        learned = normalise(failure["command"]) if failure else None
+        learned = failure["key"] if failure else None
 
         def change(data):
             data["pending_lessons"] = []
-            for key in ("pending_failures", "notified_failures"):
-                if key in data:
-                    data[key] = [f for f in data[key] or [] if normalise(f.get("command") or "") != learned]
+            for field in ("pending_failures", "notified_failures"):
+                if field in data:
+                    data[field] = [f for f in data[field] or [] if key_of(f) != learned]
 
         state.update(project, sid, change)
     return code
