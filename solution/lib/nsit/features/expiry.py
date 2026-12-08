@@ -44,13 +44,13 @@ def condition_report(project) -> list:
     return lines
 
 
-def end(rule: dict, reason: str, event: str) -> None:
+def end(rule: dict, reason: str, event: str, detail: str | None = None) -> None:
     """Mark a rule ended with its reason; the ledger keeps it and its history."""
     reason = redact(reason)
     now = persist.utc_now()
     rule["status"] = "ended"
     rule["ended"] = {"at": now, "reason": reason}
-    ledger.history(rule, event, reason, at=now)
+    ledger.history(rule, event, redact(detail) if detail is not None else reason, at=now)
 
 
 def notice(rule: dict, reason: str) -> str:
