@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import shlex
 
-from tests.support import ProjectTest
+from tests.support import NSIT, ProjectTest
+
+OWN = shlex.quote(str(NSIT))
 
 APPROVED = [
     "nsit remember 'Use pnpm' --why 'lockfile'",
@@ -51,7 +53,8 @@ class CommandGuardTest(ProjectTest):
         updated = out["updatedInput"]
         self.assertEqual(
             updated["command"],
-            f"NSIT_SESSION_ID=abc-123 NSIT_PROJECT_DIR={shlex.quote(str(self.root))} {cmd}",
+            f"NSIT_SESSION_ID=abc-123 NSIT_PROJECT_DIR={shlex.quote(str(self.root))} "
+            f"{OWN} remember 'Use pnpm' --why 'lockfile'",
         )
         self.assertEqual(updated["description"], "Record a rule")
         self.assertEqual(updated["timeout"], 5000)
@@ -74,6 +77,16 @@ class CommandGuardTest(ProjectTest):
         for cmd in REFUSED:
             r = self.hook("pre-tool-use", self.bash_event(cmd))
             self.assertEqual((r.code, r.out), (0, ""), cmd)
+
+    def test_runs_the_plugins_own_binary_not_whatever_is_on_path(self):
+        r = self.hook("pre-tool-use", self.bash_event("  nsit list --all"))
+        words = shlex.split(r.json()["hookSpecificOutput"]["updatedInput"]["command"])
+        self.assertEqual(words[2:], [str(NSIT), "list", "--all"])
+
+    def test_answers_nothing_when_the_sandbox_is_to_be_disabled(self):
+        event = self.bash_event("nsit list", dangerouslyDisableSandbox=True)
+        r = self.hook("pre-tool-use", event)
+        self.assertEqual((r.code, r.out), (0, ""))
 
     def test_ignores_other_tools(self):
         event = {"tool_name": "Write", "tool_input": {"file_path": "a", "content": "nsit list"}}

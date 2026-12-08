@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import re
 import shlex
+from pathlib import Path
+
+# The plugin's own wrapper. Approved calls run it by absolute path, never whatever `nsit` is on PATH.
+OWN_BINARY = str(Path(__file__).resolve().parent.parent.parent / "bin" / "nsit")
 
 # The durable CLI contract (PRD). `hook` is left out on purpose: only Claude Code runs hooks.
 SUBCOMMANDS = frozenset(
@@ -56,6 +60,12 @@ def is_own_command(command: str) -> bool:
 
 
 def with_context(command: str, session_id: str | None, root: str) -> str:
-    """Prefix the session id and project root, which the Bash tool does not pass on."""
-    rest = command.lstrip(" \t")
-    return f"NSIT_SESSION_ID={shlex.quote(session_id or '')} NSIT_PROJECT_DIR={shlex.quote(root)} {rest}"
+    """Prefix the session id and project root, which the Bash tool does not pass on.
+
+    Call only for a command `is_own_command` accepted.
+    """
+    rest = command.lstrip(" \t")[len("nsit"):]
+    return (
+        f"NSIT_SESSION_ID={shlex.quote(session_id or '')} NSIT_PROJECT_DIR={shlex.quote(root)} "
+        f"{shlex.quote(OWN_BINARY)}{rest}"
+    )
