@@ -149,7 +149,7 @@ class DecisionStopTest(GateTest):
             ("Fix the login bug; it always fails on Safari.", True, False),
             ("Run the tests until they pass.", False, False),
             ("Refactor total.mjs for now, we can clean up later.", False, False),
-            ("Use map instead of a for loop here.", False, False),
+            ("Use map instead of a for loop here.", True, False),
             ("Write a test that the API never returns 500 on bad input.", True, False),
             ("Please keep going until the tests are green.", False, False),
             ("We use pnpm here", True, False),
@@ -158,6 +158,9 @@ class DecisionStopTest(GateTest):
             ("We decided to drop Python 3.8", True, True),
             ("I told you: we use pnpm here", True, True),
             ("Run it again", True, False),  # the repeat nudge, but no gate
+            ("Keep the feature flag off until the migration is done.", True, False),
+            ("Use Vitest instead of Jest in this project.", True, False),
+            ("Don't touch billing.py until the audit is finished.", True, False),
         ]
         for n, (text, nudged, armed) in enumerate(table):
             with self.subTest(text):

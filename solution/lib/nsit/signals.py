@@ -18,15 +18,15 @@ _DECISION = re.compile(
     r")\b",
     re.IGNORECASE,
 )
-# Decision words only outside a task sentence: "Keep the flag until the release ships" is a decision,
-# "Run the tests until they pass" is the task.
+# Decision words only outside a task sentence: "Keep the flag until the migration is done" is a decision,
+# "Run the tests until they pass" is the task. A place ("here", "in this project") or a file name is said of
+# decisions as often as of tasks, so it does not make a task sentence (REVIEW-11 N2).
 _WEAK = re.compile(r"\b(?:until|instead of|for now)\b", re.IGNORECASE)
 _TASK = re.compile(
-    r"\b(?:keep going|keep at it|carry on|keep trying|continue|retry|later|here|in this)\b"
-    r"|\bthis (?:function|file|loop|method|component|module|class|test|line|block|case|one)\b"
-    r"|\buntil (?:they|it|everything|all|the \w+|tests?|ci)\b[^.!?\n]{0,40}?"
-    r"\b(?:pass(?:es)?|green|works?|succeeds?|done|finish(?:es)?|compiles?|builds?|fixed|clean)\b"
-    r"|\b[\w-]+\.(?:m?js|cjs|tsx?|jsx|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|cs|php|sh|css|scss|html|sql)\b",
+    r"\b(?:keep going|keep at it|carry on|keep trying|continue|retry|later)\b"
+    r"|\bthis (?:function|loop|method|block|line|one)\b"
+    r"|\buntil (?:the )?(?:tests?|build|ci|it|they|everything|all(?: the)? tests)\b[^.!?\n]{0,40}?"
+    r"\b(?:pass(?:es)?|green|compiles?|builds?|succeeds?)\b",
     re.IGNORECASE,
 )
 _SUBJECT = re.compile(r"^\W*(?:we|i|you|our|the team|everyone|nobody)\b", re.IGNORECASE)
