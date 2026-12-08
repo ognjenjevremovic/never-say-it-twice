@@ -68,9 +68,10 @@ class SessionStartTest(ProjectTest):
         self.start()
         self.assertEqual((self.state_dir / ".gitignore").read_text(), "*\n")
 
-    def test_failing_handler_keeps_exit_zero_and_logs(self):
+    def test_corrupt_ledger_is_logged_and_the_protocol_still_arrives(self):
         self.ledger_path.parent.mkdir(parents=True)
         self.ledger_path.write_text("{broken")
         r = self.hook("session-start", {"source": "startup"})
-        self.assertEqual((r.code, r.out), (0, ""))
-        self.assertIn("hook session-start", (self.state_dir / "errors.log").read_text())
+        self.assertEqual(r.code, 0)
+        self.assertIn("nsit remember", r.json()["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("hook session-start feature protocol", (self.state_dir / "errors.log").read_text())

@@ -62,8 +62,18 @@ def merge(name: str, parts: list) -> dict | None:
     return out or None
 
 
+def _call(handler, ctx: HookContext, event_arg: str):
+    """One feature's failure is logged and skipped; the other features still answer."""
+    try:
+        return handler(ctx)
+    except Exception as exc:
+        feature = getattr(handler, "__module__", "?").rsplit(".", 1)[-1]
+        log_error(ctx.project, f"hook {event_arg} feature {feature}", exc)
+        return None
+
+
 def run(event_arg: str, stdin) -> int:
-    """Always returns 0. On any error, logs it and answers nothing."""
+    """Always returns 0. A failing feature is skipped; an unreadable event answers nothing."""
     event: dict = {}
     project = hook_project(None)
     try:
@@ -78,7 +88,7 @@ def run(event_arg: str, stdin) -> int:
         if name is None:
             raise ValueError(f"unknown hook event {event_arg!r}")
         ctx = HookContext(name, event, project)
-        answer = merge(name, [handler(ctx) for handler in registry.handlers(name)])
+        answer = merge(name, [_call(handler, ctx, event_arg) for handler in registry.handlers(name)])
         if answer:
             sys.stdout.write(json.dumps(answer, ensure_ascii=False) + "\n")
     except Exception as exc:  # the hook must never fail the session
