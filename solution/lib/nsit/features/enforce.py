@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 
-from .. import guard, ledger, render
+from .. import globs, guard, ledger, render
 from ..redact import redact
 from ..registry import on, rule_option, rule_sentence
 
@@ -23,14 +24,31 @@ def _regex(value: str) -> str:
     return value
 
 
+def _globs(value: str) -> list:
+    items = [g.strip() for g in value.split(",")]
+    for glob in items:
+        problem = None
+        if not glob:
+            problem = "an empty glob"
+        elif glob.startswith(("/", "~")):
+            problem = "globs are relative to the project root"
+        elif ".." in glob.split("/"):
+            problem = "globs may not use .."
+        elif glob.count("{") != glob.count("}") or glob.count("[") != glob.count("]"):
+            problem = "unbalanced brackets"
+        if problem:
+            raise argparse.ArgumentTypeError(f"{problem}: {value!r}")
+    return items
+
+
 def _set_mode(enforce: dict) -> None:
     enforce["mode"] = "block" if enforce["block_commands"] or enforce["block_paths"] else "remind"
 
 
-def _store(key: str):
+def _store(key: str, flatten: bool = False):
     def apply(rule: dict, values: list) -> None:
         enforce = rule["enforce"]
-        enforce[key] = list(values)
+        enforce[key] = [v for group in values for v in group] if flatten else list(values)
         _set_mode(enforce)
     return apply
 
@@ -153,6 +171,35 @@ def check_bash(ctx):
     return None
 
 
+FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+
+
+def project_path(ctx, value) -> str | None:
+    """The tool's file as a path relative to the project root, or None when it lies outside."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    root = os.path.realpath(str(ctx.project.root))
+    path = os.path.realpath(os.path.join(root, os.path.expanduser(value)))
+    rel = os.path.relpath(path, root)
+    return None if rel == os.curdir or rel.startswith(os.pardir + os.sep) or rel == os.pardir else rel
+
+
+def check_paths(ctx):
+    if ctx.event.get("tool_name") not in FILE_TOOLS:
+        return None
+    tool_input = ctx.event.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    rel = project_path(ctx, tool_input.get("file_path") or tool_input.get("notebook_path"))
+    if rel is None:
+        return None
+    denied = [r for r in ledger.active(ledger.load(ctx.project))
+              if globs.matches(rel, _patterns(r, "block_paths")) and not ended_before_block(ctx, r)]
+    if not denied:
+        return None
+    return {"permission": "deny", "reason": "\n\n".join(block_reason(r) for r in denied)}
+
+
 def command_words(pattern: str) -> str:
     """A pattern that is only words reads as "`npm` commands"; any other is shown as the regex."""
     core = re.sub(r"^(?:\^|\\b)+", "", pattern)
@@ -171,6 +218,7 @@ def enforced_sentence(rule: dict):
     if enforce.get("mode") != "block":
         return None
     things = [command_words(p) for p in _patterns(rule, "block_commands") + _patterns(rule, "detect_commands")]
+    things += [f"writes to `{g}`" for g in _patterns(rule, "block_paths")]
     if not things:
         return None
     listed = things[0] if len(things) == 1 else ", ".join(things[:-1]) + " and " + things[-1]
@@ -181,9 +229,13 @@ def register():
     rule_option("--block-command", "block Bash commands matching this regex (repeatable)",
                 _store("block_commands"), action="append", type=_regex, metavar="REGEX",
                 dest="block_command")
+    rule_option("--block-paths", "block Write and Edit of files matching these globs",
+                _store("block_paths", flatten=True), action="append", type=_globs,
+                metavar="GLOB[,GLOB...]", dest="block_paths")
     rule_option("--detect-command", "remind on the first Bash command matching this regex, "
                 "block from the second (repeatable)",
                 _store("detect_commands"), action="append", type=_regex, metavar="REGEX",
                 dest="detect_command")
     rule_sentence(enforced_sentence)
     on("PreToolUse", check_bash, order=30)
+    on("PreToolUse", check_paths, order=30)

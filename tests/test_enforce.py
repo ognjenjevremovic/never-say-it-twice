@@ -171,3 +171,70 @@ class EnforcedLineTest(EnforceTest):
             out = self.remember(f"Rule {i}", "--why", "x", *args).out
             self.assertIn(f"- Rule {i}. Why: x. Enforced: {words} are blocked. (Ada Lovelace,", out)
             self.assertIn(f"Enforced: {words} are blocked. (", self.rule_file.read_text())
+
+
+class BlockPathsTest(EnforceTest):
+    def setUp(self):
+        super().setUp()
+        self.remember("Leave checkout alone", "--why", "the redesign rewrites it",
+                      "--block-paths", "src/checkout/**, legacy/*.js")
+
+    def pre_edit(self, path: str, tool: str = "Edit", key: str = "file_path", session: str = "sess-1") -> dict:
+        event = {"session_id": session, "hook_event_name": "PreToolUse", "tool_name": tool,
+                 "tool_input": {key: path, "old_string": "a", "new_string": "b"}}
+        r = self.hook("pre-tool-use", event)
+        self.assertEqual(r.code, 0, r)
+        return r.json()["hookSpecificOutput"] if r.out.strip() else {}
+
+    def test_stores_the_globs_in_block_mode_and_renders_them(self):
+        enforce = self.ledger()["rules"][0]["enforce"]
+        self.assertEqual((enforce["block_paths"], enforce["mode"]), (["src/checkout/**", "legacy/*.js"], "block"))
+        self.assertIn("Enforced: writes to `src/checkout/**` and writes to `legacy/*.js` are blocked.",
+                      self.rule_file.read_text())
+
+    def test_denies_every_file_tool_inside_a_blocked_path(self):
+        for tool, key in (("Edit", "file_path"), ("Write", "file_path"),
+                          ("MultiEdit", "file_path"), ("NotebookEdit", "notebook_path")):
+            out = self.pre_edit(str(self.root / "src/checkout/a.ts"), tool, key)
+            self.assertEqual(out.get("permissionDecision"), "deny", tool)
+            self.assertTrue(out["permissionDecisionReason"].startswith(
+                "Blocked by project memory rule r1: Leave checkout alone. Why: the redesign rewrites it "
+                f"(Ada Lovelace, {TODAY})."), tool)
+            self.assertIn("nsit retire r1 --why", out["permissionDecisionReason"])
+
+    def test_a_relative_path_is_taken_from_the_project_root(self):
+        self.assertEqual(self.pre_edit("legacy/old.js")["permissionDecision"], "deny")
+
+    def test_paths_that_do_not_match_or_lie_outside_the_project_pass(self):
+        for path in (self.root / "src/checkout-v2/a.ts", self.root / "legacy/deep/old.js",
+                     self.root / "src/app.ts", self.tmp / "src/checkout/a.ts"):
+            self.assertEqual(self.pre_edit(str(path)), {}, path)
+
+    def test_a_dot_dot_path_is_resolved_first(self):
+        path = str(self.root / "src/other/../checkout/a.ts")
+        self.assertEqual(self.pre_edit(path)["permissionDecision"], "deny")
+
+    def test_bash_commands_are_not_matched_against_paths(self):
+        self.assertEqual(self.pre_bash("cat src/checkout/a.ts"), {})
+
+    def test_invalid_globs_exit_2_and_store_nothing(self):
+        self.ledger_path.unlink()
+        for value in ("/etc/**", "../x/**", "src/../../x", "src/{a,b", "src/[ab", "src/**,,", "", " , "):
+            r = self.nsit("remember", "Rule", "--why", "x", "--block-paths", value)
+            self.assertEqual(r.code, 2, (value, r))
+            self.assertFalse(self.ledger_path.exists(), value)
+
+
+class InactiveRuleTest(EnforceTest):
+    def test_a_rule_that_is_not_active_never_blocks_or_counts(self):
+        self.remember("Never npm", "--why", "x", "--block-command", r"\bnpm\b", "--block-paths", "src/**")
+        self.remember("Use pnpm", "--why", "x", "--detect-command", r"\bnpm\b")
+        data = self.ledger()
+        data["rules"][0]["status"] = "ended"
+        data["rules"][1]["status"] = "replaced"
+        self.ledger_path.write_text(json.dumps(data))
+        self.assertEqual(self.pre_bash("npm install x"), {})
+        event = {"session_id": "s", "tool_name": "Write",
+                 "tool_input": {"file_path": str(self.root / "src/a.ts"), "content": "x"}}
+        self.assertEqual(self.hook("pre-tool-use", event).out.strip(), "")
+        self.assertEqual(self.ledger()["rules"][1]["enforce"]["breaks"], 0)
