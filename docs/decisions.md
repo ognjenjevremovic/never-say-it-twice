@@ -87,6 +87,13 @@ What was decided, what was weighed against it, and why. The full question-by-que
 - **Redact, then cap.** Capping first could cut a secret in half and keep the half.
 - **A turn counts as recorded only after the command succeeded**, seen in `PostToolUse` on the rewritten command, not when it was approved.
 - **Python runs with `-E -s` and without the current folder on `sys.path`**, which is what `-I` does, because Python 2 rejects `-I` before the version check can run and print the off message.
+- **`merged:<branch>` ends only on a merge of that branch.** Through the merge-commit path, only real merge commits count, and only those whose default subject (git, GitHub, GitLab) names the exact branch as the source. A merge *into* the branch, a longer branch name, or work on the branch itself never ends the rule. The issue's first wording ("a subject containing `merge` and the branch name") ended rules whenever `main` was merged into the branch.
+- **When a rule's baseline commit is gone** (history rewritten, a shallow clone), `merged:` and `commit:` are measured from the rule's creation time, and `nsit check` says so.
+- **The staleness scanner reports only what is certainly stale, and never suggests breaking a correct line.** Every finding reaches Claude, and the person accepts every change, so a false finding costs more than a missed one. The issue's broad checks reported MIME types, branches, built-ins and "never run `npm install`".
+  - A path counts only when its first folder exists.
+  - Package-manager commands skip built-ins, flags, files, global installs, lines that say not to run them, and workspaces. Only npm and `pnpm run` names are checked against scripts, because pnpm, yarn and bun also run binaries by name.
+  - `make` skips variables, calls with flags, and comments.
+  - Folder rules for skipped folders (`vendor`, `dist`, …) are not checked.
 
 ## Open risks
 - A Stop gate false positive costs one short extra turn.
