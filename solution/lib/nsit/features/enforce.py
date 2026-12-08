@@ -9,7 +9,7 @@ import argparse
 import os
 import re
 
-from .. import globs, guard, ledger, render
+from .. import globs, guard, ledger
 from ..persist import log_error
 from ..redact import redact
 from ..registry import on, rule_option, rule_sentence
@@ -166,8 +166,6 @@ def _count_breaks(ctx, rule_ids: list, command: str) -> tuple:
                 escalated.append(dict(rule))
             else:
                 reminded.append(dict(rule))
-    if escalated:
-        render.render(ctx.project, ledger.load(ctx.project))
     return blocking, escalated, reminded
 
 
