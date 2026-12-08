@@ -1,6 +1,7 @@
 """Command words: is a command the plugin's own, and is a working command a fix for a failed one?"""
 from __future__ import annotations
 
+import functools
 import re
 import shlex
 
@@ -26,13 +27,18 @@ TOKENS_LIMIT = 20_000
 
 def _tokens(command: str) -> list:
     """Words and shell operators (`&&`, `|`, `2>&1` as `2`, `>&`, `1`), quotes removed."""
-    command = command[:TOKENS_LIMIT]
+    return list(_split(command[:TOKENS_LIMIT]))
+
+
+@functools.lru_cache(maxsize=32)
+def _split(command: str) -> tuple:
+    """One hook asks about the same command once per lesson: split it once."""
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
-        return list(lexer)
+        return tuple(lexer)
     except ValueError:
-        return [t.strip("'\"") for t in _FALLBACK_TOKENS.findall(command)]
+        return tuple(t.strip("'\"") for t in _FALLBACK_TOKENS.findall(command))
 
 
 def _is_operator(token: str) -> bool:
@@ -180,6 +186,14 @@ def names_a_new_word(failed: str, command: str, text: str) -> bool:
     """Does `text` (a lesson) name a word of `command` that `failed` lacks (`test:ci`, `TZ=UTC`)? Flags,
     runner words and filler aside. Then the command is what the lesson recommends."""
     before = set(_tokens(str(failed)))
-    new = {w for w in _tokens(str(command)) if w not in before and not _is_operator(w)
+    new = {w.lower() for w in _tokens(str(command)) if w not in before and not _is_operator(w)
            and not w.startswith("-") and w not in RUNNERS and w not in _FILLER}
-    return any(re.search(r"(?<![\w:=-])" + re.escape(w) + r"(?![\w:=-])", str(text), re.IGNORECASE) for w in new)
+    return bool(new & _text_words(str(text)))
+
+
+_EDGE = ".,;:!?()[]{}\"'`"
+
+
+def _text_words(text: str) -> set:
+    """The words of a lesson's text, lower case, with the punctuation around them dropped (`test:ci.`)."""
+    return {w.strip(_EDGE).lower() for w in text.split()} - {""}

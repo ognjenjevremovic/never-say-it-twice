@@ -462,6 +462,24 @@ class DifferentCommandsStayDifferentTest(FailureTest):
         self.assertTrue(reason.startswith("A related command failed here before"), reason)
 
 
+class ManyLessonsSpeedTest(FailureTest):
+    """50 lessons and a long command: the lesson gate reads each lesson's words once (REVIEW-12 P4)."""
+
+    def test_the_lesson_gate_stays_fast(self):
+        import time
+        for k in range(50):
+            self.command_fails(f"npm test --shard={k}", "Exit code 1\n# fail 1", session="old")
+            r = self.nsit("learn", f"Run shard {k} with w{k * 7} set", "--why", f"shard {k} needs it",
+                          "--failed", f"npm test --shard={k}", "--force-new")
+            self.assertEqual(r.code, 0, r)
+        command = "npm test " + " ".join(f"w{i}" for i in range(20_000))
+        start = time.monotonic()
+        r = self.hook("pre-tool-use", self.bash_event(command, session="new"))
+        elapsed = time.monotonic() - start
+        self.assertEqual((r.code, r.out), (0, ""))
+        self.assertLess(elapsed, 1.5)
+
+
 class LongCommandTest(FailureTest):
     PREFIX = "docker run --rm -v /src:/src -w /src " + "-e FLAG_NUMBER_X=1 " * 12 + "node:20 pnpm run test:unit -- "
 
