@@ -36,9 +36,8 @@ def _inside(project: Project, path: Path) -> Path:
     return path
 
 
-def write_text(project: Project, path: Path, text: str) -> bool:
-    """Atomically write redacted text. Returns False when the file already held exactly that."""
-    text = redact(text)
+def _write_atomic(project: Project, path: Path, text: str) -> bool:
+    """Write text as is, atomically. Returns False when the file already held exactly that."""
     path = _inside(project, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -60,8 +59,14 @@ def write_text(project: Project, path: Path, text: str) -> bool:
     return True
 
 
+def write_text(project: Project, path: Path, text: str) -> bool:
+    """Atomically write redacted text. Returns False when the file already held exactly that."""
+    return _write_atomic(project, path, redact(text))
+
+
 def write_json(project: Project, path: Path, data) -> bool:
-    return write_text(project, path, json.dumps(redact_all(data), indent=2, ensure_ascii=False) + "\n")
+    """Atomically write JSON whose string values are redacted; the serialized text is not rescanned."""
+    return _write_atomic(project, path, json.dumps(redact_all(data), indent=2, ensure_ascii=False) + "\n")
 
 
 def remove(project: Project, path: Path) -> bool:

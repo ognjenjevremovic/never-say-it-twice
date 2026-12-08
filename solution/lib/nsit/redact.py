@@ -20,11 +20,21 @@ _PATTERNS = [
         r"sk-(?:ant-)?[A-Za-z0-9_-]{20,}|(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}"
         r"|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}"
     ), MARK),
-    (re.compile(
-        r"(?i)\b(" + _SECRET_KEY + r")([\"']?\s*[:=]\s*)(?!\[redacted\])"
-        r"(\"[^\"]*\"|'[^']*'|(?:basic|bearer|token)\s+\S+|[^\s,;]+)"
-    ), r"\1\2" + MARK),
 ]
+
+# `key: value` / `key=value` where the key names a secret. A value never starts at a quote or
+# whitespace: a quoted value is matched after its opening quote, up to the same closing quote.
+_KEY_VALUE = re.compile(
+    r"(?i)\b(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)(?!\[redacted\])"
+    r"(?:([\"'])([^\s\"'][^\"'\n]{0,200}?)(?=\3)"
+    r"|((?:basic|bearer|token)[^\S\n]+)?([^\s\"',;]+))"
+)
+
+
+def _redact_value(m) -> str:
+    key, separator, opening_quote = m.group(1), m.group(2), m.group(3) or ""
+    return f"{key}{separator}{opening_quote}{MARK}"
+
 
 _CANDIDATE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{32,}(?![A-Za-z0-9+/=_-])")
 _SEGMENT = re.compile(r"[A-Za-z0-9+=]{16,}")
@@ -44,4 +54,5 @@ def redact(text: str) -> str:
         return text
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
+    text = _KEY_VALUE.sub(_redact_value, text)
     return _CANDIDATE.sub(lambda m: MARK if _looks_random(m.group(0)) else m.group(0), text)
