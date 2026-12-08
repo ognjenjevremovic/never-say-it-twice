@@ -10,6 +10,8 @@ import posixpath
 import re
 from functools import lru_cache
 
+from .patterns import check_one_line
+
 
 def _expand(glob: str) -> list:
     """Expand the first brace group, recursively. Raises ValueError on unbalanced braces."""
@@ -93,6 +95,7 @@ def check(glob: str) -> str:
 
 def parse(text: str) -> list:
     """Split `glob[,glob…]` at top-level commas (not inside braces), check each, drop duplicates."""
+    check_one_line(text, "a glob")
     parts, level, piece = [], 0, ""
     for ch in text:
         if ch == "," and level == 0:

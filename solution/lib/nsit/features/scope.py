@@ -24,36 +24,46 @@ PROTOCOL = (
 )
 
 
-def _globs_type(text: str) -> list:
+def _usage(check, *args):
+    """Run a check; its ValueError becomes argparse's usage error (exit 2, nothing stored)."""
     try:
-        return [patterns.check_secret_free(g) for g in globs.parse(text)]
+        return check(*args)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc))
 
 
-def _regex_type(text: str) -> str:
-    text = text.strip()
+def _globs_type(text: str) -> list:
+    return [_usage(patterns.check_secret_free, g) for g in _usage(globs.parse, text)]
+
+
+def _regex(text: str) -> str:
+    text = patterns.check_one_line(text, "a regular expression").strip()
     if not text:
-        raise argparse.ArgumentTypeError("the regular expression must not be empty")
+        raise ValueError("the regular expression must not be empty")
     try:
         re.compile(text)
     except re.error as exc:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a valid Python regular expression: {exc}")
-    try:
-        return patterns.check_secret_free(text)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc))
+        raise ValueError(f"{text!r} is not a valid Python regular expression: {exc}")
+    return patterns.check_secret_free(text)
 
 
-def _words_type(text: str) -> list:
+def _regex_type(text: str) -> str:
+    return _usage(_regex, text)
+
+
+def _words(text: str) -> list:
     found = []
-    for part in text.split(","):
+    for part in patterns.check_one_line(text, "--when-prompt words").split(","):
         words = " ".join(part.split())
         if words and words.lower() not in (w.lower() for w in found):
             found.append(words)
     if not found:
-        raise argparse.ArgumentTypeError("at least one word or phrase is needed")
+        raise ValueError("at least one word or phrase is needed")
     return found
+
+
+def _words_type(text: str) -> list:
+    return _usage(_words, text)
 
 
 def scope_of(rule: dict, field: str) -> list:
