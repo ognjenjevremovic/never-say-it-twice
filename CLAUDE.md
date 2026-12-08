@@ -22,7 +22,7 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
 
 ## Conventions
 
-- Python 3.9+ standard library only. Use `from __future__ import annotations`; no `match`, no 3.10+ APIs. Run under `python3 -I`.
+- Python 3.9+ standard library only. Use `from __future__ import annotations`; no `match`, no 3.10+ APIs. The wrapper runs Python isolated (`-E -s`, current folder off `sys.path`), so nothing in a project can shadow a module.
 - No network and no model calls anywhere in the plugin.
 - Every string the plugin persists goes through the one redaction function. Never read `.env` files.
 - A hook never exits non-zero by accident: errors go to the state folder's `errors.log`, and the hook answers nothing.
