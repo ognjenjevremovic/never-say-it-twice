@@ -30,10 +30,22 @@ LOCKFILES = {
     "yarn": ("yarn.lock",),
     "bun": ("bun.lock", "bun.lockb"),
 }
+# Subcommands of npm, pnpm, yarn and bun other than running a script. `start` and `test` are left out:
+# without a script npm fails on them, so they are reported.
 BUILTINS = set(
-    "install i ci add remove rm update up exec dlx x create init publish version outdated audit link "
-    "why list ls info view pack prune rebuild".split()
-)  # `start` and `test` are left out: without a script they fail, so they are reported
+    "install i in ci add remove rm r uninstall un unlink update up upgrade exec dlx x create init publish "
+    "unpublish version outdated audit link ln why list ls la ll info view show pack prune rebuild dedupe "
+    "config c get set cache login logout adduser whoami store workspace workspaces env setup root bin help "
+    "doctor fund owner access token search star stars deprecate dist-tag explore fix import patch "
+    "patch-commit licenses node plugin global self-update import constraints npm pm repl completion "
+    "query sbom ping prefix edit docs home bugs repo hook org team profile restart stop".split()
+)
+# Subcommands that touch a project's dependencies or run its scripts: wrong with another manager's lockfile.
+PROJECT_COMMANDS = set("install i in ci add remove rm r uninstall un update up upgrade run run-script "
+                       "test t start".split())
+SOURCE_FILE = re.compile(r"\.(?:[cm]?[jt]sx?|json|sh)$")
+NEGATION = re.compile(r"\b(?:never|not|don't|dont|do not|instead of|avoid|no longer|rather than|without)\b",
+                      re.I)
 MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
 
 CHECKS: list = []
@@ -78,10 +90,11 @@ class InstructionFile:
                     yield number, m.group(1)
 
     def code(self):
-        """`(line number, text)` of every back-ticked span and every fenced code line."""
+        """`(line number, text)` of every back-ticked span and every fenced code line but comments."""
         for number, line, fenced in self._walk():
             if fenced:
-                yield number, line
+                if not line.lstrip().startswith(("#", "//")):
+                    yield number, line
             else:
                 for m in re.finditer(r"`([^`]+)`", line):
                     yield number, m.group(1)
@@ -164,6 +177,19 @@ class Scan:
         return self._once("scripts", read)
 
     @property
+    def workspaces(self) -> bool:
+        """A monorepo: scripts may live in its packages, so the root scripts do not tell."""
+        def read():
+            if (self.project.root / "pnpm-workspace.yaml").is_file():
+                return True
+            try:
+                data = json.loads((self.project.root / "package.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False
+            return isinstance(data, dict) and bool(data.get("workspaces"))
+        return self._once("workspaces", read)
+
+    @property
     def lock_owners(self) -> dict:
         """`{manager: lockfile}` for each lockfile at the project root."""
         def read():
@@ -237,18 +263,66 @@ def _path_token(token: str):
     return token if "/" in token or token.startswith("./") else None
 
 
+def _stale_path(root: Path, folder: Path, path: str) -> bool:
+    """Missing under a folder that exists: a moved or deleted file, not a MIME type, branch or import.
+
+    A `./name.ext` token has no folder to anchor it, so its extension is taken as the sign of a file.
+    """
+    parts = [p for p in path.split("/") if p not in ("", ".")]
+    for base in (root, folder):
+        if (base / path).exists():
+            return False
+    if len(parts) > 1:
+        return any((base / parts[0]).is_dir() for base in (root, folder))
+    return path.startswith("./") and bool(re.search(r"\.\w+$", path))
+
+
 @add_check
 def missing_paths(scan: Scan) -> list:
     out = []
     for f in scan.files:
         for number, token in f.ticked():
             path = _path_token(token)
-            if path and not (scan.project.root / path).exists() and not (f.path.parent / path).exists():
+            if path and _stale_path(scan.project.root, f.path.parent, path):
                 out.append(finding(f.rel, number, f"`{path}` does not exist", "Fix the path or remove it"))
     return out
 
 
-_PM_COMMAND = re.compile(r"(?<![\w./-])(npm|pnpm|yarn|bun)[ \t]+(?:(run)[ \t]+)?([A-Za-z0-9][\w:.-]*)")
+_PM_COMMAND = re.compile(r"(?<![\w./-])(npm|pnpm|yarn|bun)[ \t]+(?:(run|run-script)[ \t]+)?([^\s;&|()'\"`,]+)")
+_SCRIPT_NAME = re.compile(r"^[A-Za-z0-9][\w:.-]*$")
+
+
+class PMCommand:
+    def __init__(self, m, rest: str):
+        self.manager, self.run, self.name = m.groups()
+        self.text = m.group(0)
+        self.rest = rest
+
+    def runs_project(self, scripts) -> bool:
+        """Does it install into the project or run one of its scripts?"""
+        if self.run:
+            return True
+        if self.manager == "bun" and self.name in ("test", "build"):
+            return False  # bun's own test runner and bundler
+        return self.name in PROJECT_COMMANDS or self.name in scripts
+
+
+def _pm_commands(f: InstructionFile):
+    """`(line number, command)` for each plain package-manager command a reader would run.
+
+    Left out, because whether they are right cannot be told from the project: commands on a line that
+    says not to run them, global installs, flags before the name, and files or paths given to run.
+    """
+    for number, code in f.code():
+        if NEGATION.search(f.lines[number - 1]):
+            continue
+        for m in _PM_COMMAND.finditer(code):
+            name = m.group(3)
+            rest = code[m.end():].split(";")[0].split("&&")[0].split("|")[0]
+            if (not _SCRIPT_NAME.match(name) or SOURCE_FILE.search(name)
+                    or re.search(r"(?:^|\s)(?:-g|--global)(?:\s|$)", rest)):
+                continue
+            yield number, PMCommand(m, rest)
 
 
 def _choices(kind: str, names) -> str:
@@ -257,20 +331,28 @@ def _choices(kind: str, names) -> str:
     return f"Use one of its {kind} ({listed}) or remove the command" if names else "Remove the command"
 
 
+def _server_js(scan: Scan) -> bool:
+    return (scan.project.root / "server.js").is_file()
+
+
 @add_check
 def missing_scripts(scan: Scan) -> list:
+    """npm runs only scripts and its own commands, and `pnpm run` only scripts; pnpm, yarn and bun
+    also run installed binaries and files by name, so those are not checked."""
     scripts = scan.scripts
-    if scripts is None:
+    if scripts is None or scan.workspaces:
         return []
     out = []
     for f in scan.files:
-        for number, code in f.code():
-            for m in _PM_COMMAND.finditer(code):
-                manager, run, name = m.groups()
-                if name in scripts or (not run and name in BUILTINS):
-                    continue
-                out.append(finding(f.rel, number, f"`{m.group(0)}`: package.json has no script `{name}`",
-                                   _choices("scripts", scripts)))
+        for number, cmd in _pm_commands(f):
+            if not (cmd.manager == "npm" or (cmd.manager == "pnpm" and cmd.run)):
+                continue
+            if cmd.name in scripts or (not cmd.run and cmd.name in BUILTINS):
+                continue
+            if cmd.name == "start" and not cmd.run and _server_js(scan):
+                continue  # npm start falls back to `node server.js`
+            out.append(finding(f.rel, number, f"`{cmd.text}`: package.json has no script `{cmd.name}`",
+                               _choices("scripts", scripts)))
     return out
 
 
@@ -280,20 +362,33 @@ def other_package_manager(scan: Scan) -> list:
     if len(owners) != 1:
         return []
     (owner, lockfile), = owners.items()
+    scripts = scan.scripts or []
     out = []
     for f in scan.files:
-        for number, code in f.code():
-            for m in _PM_COMMAND.finditer(code):
-                if m.group(1) != owner:
-                    rest = m.group(0)[len(m.group(1)):]
-                    out.append(finding(
-                        f.rel, number,
-                        f"`{m.group(0)}`: this project uses {owner} ({lockfile} is its only lockfile)",
-                        f"Use `{owner}{rest}`"))
+        for number, cmd in _pm_commands(f):
+            if cmd.manager == owner or not cmd.runs_project(scripts):
+                continue
+            out.append(finding(
+                f.rel, number, f"`{cmd.text}`: this project uses {owner} ({lockfile} is its only lockfile)",
+                f"Write it with {owner}, or remove it if it no longer applies"))
     return out
 
 
-_MAKE = re.compile(r"(?<![\w./-])make[ \t]+([A-Za-z0-9_][\w.\-/]*)")
+_MAKE = re.compile(r"(?<![\w./-])make[ \t]+([^;&|()`]+)")
+
+
+def _make_targets_named(words: str):
+    """The targets of `make …`, or None when a flag makes them uncertain (`-C dir`, `-f file`)."""
+    targets = []
+    for word in words.split():
+        if word.startswith("-"):
+            return None
+        if "=" in word:
+            continue  # a variable: `make DEBUG=1 build`
+        if not re.match(r"^[A-Za-z0-9_][\w.\-/]*$", word):
+            break
+        targets.append(word)
+    return targets
 
 
 @add_check
@@ -305,13 +400,15 @@ def missing_make_targets(scan: Scan) -> list:
     out = []
     for f in scan.files:
         for number, code in f.code():
+            if NEGATION.search(f.lines[number - 1]):
+                continue
             for m in _MAKE.finditer(code):
-                name = m.group(1)
-                if name in targets or any(len(name) > len(pre) + len(suf) and name.startswith(pre)
-                                          and name.endswith(suf) for pre, suf in patterns):
-                    continue
-                out.append(finding(f.rel, number, f"`{m.group(0)}`: the Makefile has no target `{name}`",
-                                   _choices("targets", targets)))
+                for name in _make_targets_named(m.group(1)) or []:
+                    if name in targets or any(len(name) > len(pre) + len(suf) and name.startswith(pre)
+                                              and name.endswith(suf) for pre, suf in patterns):
+                        continue
+                    out.append(finding(f.rel, number, f"`make {name}`: the Makefile has no target `{name}`",
+                                       _choices("targets", targets)))
     return out
 
 
