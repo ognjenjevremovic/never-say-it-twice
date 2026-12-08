@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 
-from tests.support import NSIT, CHECK_SECRET_RE, ProjectTest
+from tests.support import NSIT, CHECK_SECRET_RE, ProjectTest, base_env
 
 # Built at runtime so this file never matches ./check's secret scan.
 TOKEN = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
@@ -155,3 +156,67 @@ class PairFixTest(FailureTest):
         raw = (self.state_dir / "sessions" / "sess-1.json").read_text()
         self.assertIn("pnpm publish", raw)
         self.assertNotIn(TOKEN, raw)
+
+
+class LearnTest(FailureTest):
+    def learn(self, *args, session: str | None = "sess-1"):
+        env = {"NSIT_SESSION_ID": session} if session else None
+        return self.nsit("learn", *args, env=env)
+
+    def test_learn_after_a_fix_records_the_failure_as_its_source(self):
+        self.command_fails("npm test")
+        self.work("pnpm test")
+        r = self.learn("Run tests with pnpm test", "--why", "npm test fails: no test script for npm")
+        self.assertEqual(r.code, 0, r)
+        (rule,) = self.ledger()["rules"]
+        self.assertEqual(rule["kind"], "lesson")
+        self.assertEqual(rule["by"], "Claude (learned from a failed command)")
+        self.assertEqual(rule["source"], {"type": "failure", "session": "sess-1", "command": "npm test",
+                                          "error": "npm ERR! missing script: test"})
+        text = self.rule_file.read_text()
+        self.assertIn("## Learned from failures\n\n- Run tests with pnpm test. Why: npm test fails", text)
+        self.assertIn("learned from a failed command) [r1]", text)
+        self.assertNotIn("## Rules", text)
+        self.assertIn("r1", r.out)
+        self.assertEqual(self.session()["pending_lessons"], [])
+
+    def test_learn_takes_the_newest_pending_failure_without_a_fix(self):
+        self.command_fails("npm test")
+        self.command_fails("make deploy", "Exit code 2\nmake: *** No rule to make target 'deploy'.")
+        self.learn("Deploy with scripts/deploy.sh", "--why", "there is no make deploy", "--by", "Grace")
+        rule = self.ledger()["rules"][0]
+        self.assertEqual(rule["by"], "Grace")
+        self.assertEqual(rule["source"]["command"], "make deploy")
+        self.assertEqual([p["command"] for p in self.session()["pending_failures"]], ["npm test"])
+
+    def test_learn_without_a_failure_is_a_chat_lesson(self):
+        r = self.learn("Use pnpm", "--why", "npm breaks the lockfile", session=None)
+        self.assertEqual(r.code, 0, r)
+        rule = self.ledger()["rules"][0]
+        self.assertEqual(rule["source"], {"type": "chat", "session": None})
+        self.assertIn("## Learned from failures", self.rule_file.read_text())
+
+    def test_learn_needs_text_and_why(self):
+        for args in (("Use pnpm",), ("  ", "--why", "x"), ()):
+            self.assertEqual(self.learn(*args).code, 2, args)
+        self.assertFalse(self.ledger_path.exists())
+
+    def test_learn_is_listed_in_help(self):
+        self.assertIn("nsit learn WHAT_WORKS --why WHAT_FAILED", self.nsit("help").out)
+
+    def test_approved_learn_runs_and_its_own_events_are_never_failures(self):
+        self.command_fails("npm test")
+        self.work("pnpm test")
+        approved = self.hook("pre-tool-use", self.bash_event(
+            "nsit learn 'Run tests with pnpm test' --why 'npm test has no script'"))
+        command = approved.json()["hookSpecificOutput"]["updatedInput"]["command"]
+        out = subprocess.run(["bash", "-c", command], cwd=str(self.tmp), env=base_env(),
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.ledger()["rules"][0]["source"]["command"], "npm test")
+        self.command_fails(command, "Exit code 3\nrefused")
+        self.work(command)
+        state = self.session()
+        self.assertEqual((state["pending_failures"], state["pending_lessons"]), ([], []))
+        self.assertEqual(self.ledger()["failures"], [
+            f for f in self.ledger()["failures"] if f["command"] == "npm test"])

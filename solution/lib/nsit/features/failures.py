@@ -4,7 +4,8 @@ from __future__ import annotations
 import re
 
 from .. import ledger, persist, state
-from ..registry import on
+from ..registry import command, on
+from . import remember
 from ..related import is_plugin_call, normalise, related
 
 COMMAND_LIMIT = 200
@@ -107,6 +108,48 @@ def pair_fix(ctx):
     return None
 
 
+LEARNED_BY = "Claude (learned from a failed command)"
+
+
+def configure_learn(parser) -> None:
+    parser.add_argument("text", metavar="WHAT_WORKS", help="what works here, as one sentence")
+    parser.add_argument("--why", required=True, metavar="WHAT_FAILED",
+                        help="what failed, and how it failed")
+    remember.add_rule_arguments(parser)
+
+
+def run_learn(args, project) -> int:
+    """Keep a lesson whose source is the session's newest pending lesson, else its newest failure."""
+    sid = remember.session_id()
+    data = state.load(project, sid)
+    lessons = data.get("pending_lessons") or []
+    failures = data.get("pending_failures") or []
+    if lessons:
+        source = {"type": "failure", "session": sid, "command": lessons[-1].get("failed"),
+                  "error": lessons[-1].get("signature")}
+    elif failures:
+        source = {"type": "failure", "session": sid, "command": failures[-1].get("command"),
+                  "error": failures[-1].get("signature")}
+    else:
+        source = {"type": "chat", "session": sid}
+    if (args.quote or "").strip():
+        source["quote"] = args.quote.strip()
+    if not (args.by or "").strip():
+        args.by = LEARNED_BY
+    code = remember.keep(project, "lesson", args, source)
+    if code == 0 and sid and source["type"] == "failure":
+        learned = source["command"]
+
+        def change(data):
+            data["pending_lessons"] = []
+            data["pending_failures"] = [f for f in data.get("pending_failures") or []
+                                        if f.get("command") != learned]
+
+        state.update(project, sid, change)
+    return code
+
+
 def register():
+    command("learn", "keep a lesson: what works here, after a command that failed", configure_learn, run_learn)
     on("PostToolUseFailure", keep_failure)
     on("PostToolUse", pair_fix)
