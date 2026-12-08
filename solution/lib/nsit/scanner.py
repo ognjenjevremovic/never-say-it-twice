@@ -212,10 +212,6 @@ class Scan:
             return None
         return self._once("make", read)
 
-    @property
-    def all_files(self) -> list:
-        return self._once("files", lambda: list(_walk(self.project.root)))
-
 
 def _make_targets(lines: list):
     targets, patterns = set(), []
@@ -424,18 +420,35 @@ def _rule_location(scan: Scan, rule: dict):
     return scan.project.rel(path), 1
 
 
+def _in_skipped_folder(glob: str) -> bool:
+    glob = glob[2:] if glob.startswith("./") else glob
+    return glob.split("/", 1)[0] in SKIP_DIRS
+
+
 @add_check
 def rules_matching_no_file(scan: Scan) -> list:
-    out = []
+    """Folder rules whose globs match no file. Rules for folders the walk skips (vendor, dist, …) are
+    left out, and so is everything when the walk stops at its cap before it could tell."""
+    pending = {}
     for rule in ledger.active(scan.data):
         patterns = [g for g in ((rule.get("scope") or {}).get("paths") or []) if isinstance(g, str)]
-        if not patterns:
-            continue
-        try:
-            if any(globs.matches(path, patterns) for path in scan.all_files):
-                continue
-        except (ValueError, re.error):
-            continue  # a hand-edited glob that does not parse is the scope feature's to report
+        if patterns and not all(_in_skipped_folder(g) for g in patterns):
+            pending[rule["id"]] = (rule, patterns)
+    count = 0
+    for path in _walk(scan.project.root) if pending else ():
+        count += 1
+        for rule_id, (_rule, patterns) in list(pending.items()):
+            try:
+                if globs.matches(path, patterns):
+                    del pending[rule_id]
+            except (ValueError, re.error):
+                del pending[rule_id]  # a hand-edited glob that does not parse is the scope feature's to report
+        if not pending:
+            break
+    if count >= MAX_WALK:
+        return []
+    out = []
+    for rule, patterns in pending.values():
         file, line = _rule_location(scan, rule)
         listed = ", ".join(f"`{g}`" for g in patterns)
         out.append(finding(

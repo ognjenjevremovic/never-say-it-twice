@@ -197,3 +197,15 @@ class ScannerTest(ProjectTest):
                     "CLAUDE.md": "Run `npm run --silent build`, `npm -w web run build`, `npm run build -- --watch`, "
                                  "`npx tsc`, `npm start`, `npm uninstall lodash`, `npm exec vitest`, `pnpm dlx x`.\n"})
         self.assertEqual(self.findings(), [])
+
+    def test_rules_for_skipped_folders_are_not_reported_and_the_suggestion_works(self):
+        self.write({"vendor/lib/a.js": ""})
+        for glob in ("vendor/**", "dist/**", "legacy/**"):
+            r = self.nsit("remember", f"Rule for {glob}", "--why", "x", "--paths", glob)
+            self.assertEqual(r.code, 0, r)
+        (finding,) = self.findings()
+        self.assertIn("rule r3 applies to `legacy/**`", finding)
+        self.assertIn("`nsit update r3 --paths '<glob>'`", finding)
+        r = self.nsit("update", "r3", "--paths", "src/**")
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(self.findings(), [])
