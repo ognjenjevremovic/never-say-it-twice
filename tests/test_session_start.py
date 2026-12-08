@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 
 from tests.support import ProjectTest
@@ -18,9 +19,45 @@ class SessionStartTest(ProjectTest):
         self.assertEqual(out["hookEventName"], "SessionStart")
         return out["additionalContext"]
 
-    def test_protocol_is_short_and_names_everything_needed(self):
+    def test_protocol_is_at_most_1800_characters(self):
+        self.assertLessEqual(len(self.protocol()), 1800)
+
+    def test_protocol_is_one_text_from_one_place(self):
         text = self.protocol()
-        self.assertLessEqual(len(text), 1500)
+        self.assertEqual(text.count("--paths"), 1)
+        self.assertNotIn("\n\n\n", text)
+
+    def test_every_option_and_subcommand_the_protocol_names_is_in_nsit_help(self):
+        text = self.protocol()
+        help_text = self.nsit("help").out
+        options = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", text))
+        subcommands = set(re.findall(r"(?<![\w-])nsit ([a-z]+)", text))
+        self.assertGreaterEqual(len(options), 12)
+        self.assertGreaterEqual(subcommands, {"remember", "learn", "retire", "list", "help"})
+        for option in sorted(options):
+            with self.subTest(option=option):
+                self.assertRegex(help_text, rf"(?<![\w-]){re.escape(option)}(?![\w-])")
+        for name in sorted(subcommands):
+            with self.subTest(subcommand=name):
+                self.assertRegex(help_text, rf"(?m)^nsit {name}\b")
+
+    def test_protocol_covers_where_when_how_scope_ends_enforcement_cleaning_and_lessons(self):
+        text = self.protocol()
+        for needle in (".claude/rules/never-say-it-twice.md", ".claude/rules/never-say-it-twice/",
+                       "load in their folders", "at once", "single quotes",
+                       "--why '<their reason, or: reason not given>'",
+                       "--paths '", "--when-command '", "--when-prompt '",
+                       "'merged:<branch>'", "'tag:<glob>'", "'version:>=x.y.z'", "'date:YYYY-MM-DD'",
+                       "'exists:<path>'", "'gone:<path>'", "'commit:<text>'",
+                       "--block-command", "--block-paths", '"never" rules', "--detect-command",
+                       "--replaces <id>", "--replaces-line <file>:<line>", "--force-new",
+                       "nsit learn '<what works>' --why '<what failed>'", "nsit retire <id> --why",
+                       "nsit list"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, text)
+
+    def test_protocol_names_everything_needed(self):
+        text = self.protocol()
         for needle in (".claude/rules/never-say-it-twice.md", "decision", "preference",
                        "convention", "name", "correction", "in passing",
                        "nsit remember '", "--why '", "reason not given",
@@ -29,7 +66,6 @@ class SessionStartTest(ProjectTest):
 
     def test_protocol_says_nsit_runs_as_its_own_command(self):
         text = self.protocol()
-        self.assertLessEqual(len(text), 1500)
         for needle in ("its own command", "`;`", "`&&`", "pipe", "permission prompt"):
             self.assertIn(needle, text)
 

@@ -1,6 +1,7 @@
 """`nsit remember`: keep a decision with who, when, why and where it came from."""
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 
@@ -8,6 +9,7 @@ from .. import ledger, render, state
 from ..persist import redact_all
 from ..cli import required_text
 from ..registry import command, rule_check_functions, rule_options
+from . import surface
 
 
 def git_user(project) -> str | None:
@@ -68,6 +70,7 @@ def keep(project, kind: str, args, source: dict) -> int:
         source["quote"] = ledger.cap(source["quote"], ledger.TEXT_LIMIT)
     notes = []
     with ledger.transaction(project) as data:
+        before = {r.get("id"): copy.deepcopy(r) for r in data["rules"]}
         rule = ledger.new_rule(data, kind, clean["text"], clean["why"], clean["by"], source)
         apply_rule_options(rule, args)
         saved = redact_all(rule)
@@ -79,6 +82,8 @@ def keep(project, kind: str, args, source: dict) -> int:
             if not any(r is rule for r in data["rules"]):
                 break
         added = any(r is rule for r in data["rules"])
+        touched = [copy.deepcopy(r) for r in ledger.active(data) if before.get(r.get("id")) != r]
+    surface.mark_surfaced(project, source.get("session"), touched)
     if added:
         target = render.file_for(project, rule)
         where = project.rel(target) if target else project.rel(project.ledger)

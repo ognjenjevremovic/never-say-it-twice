@@ -21,7 +21,7 @@ from .. import ledger, patterns, persist, render, state
 from ..cli import UsageError
 from ..redact import redact
 from ..registry import command, on
-from . import remember
+from . import expiry, remember
 from ..related import is_plugin_call, normalise, related, shared_words
 
 COMMAND_LIMIT = 200
@@ -103,6 +103,9 @@ def stop_repeat(ctx):
     rule = lesson_for(ctx.project, command)
     if rule is None or rule.get("id") in (state.load(ctx.project, ctx.session_id).get("lessons_shown") or []):
         return None
+    live, ended = expiry.unended(ctx.project, [rule])
+    if not live:
+        return {"context": "\n".join(ended)}
     state.update(ctx.project, ctx.session_id, lambda data: data.update(
         lessons_shown=(data.get("lessons_shown") or []) + [rule.get("id")]))
     error = (rule.get("source") or {}).get("error") or "no error kept"

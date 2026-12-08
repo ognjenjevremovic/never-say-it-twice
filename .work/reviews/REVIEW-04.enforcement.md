@@ -118,7 +118,7 @@ None.
 
 - **Where:** `enforce.py:142`: `redact(ledger.cap(command, COMMAND_LIMIT))` caps first and redacts second.
 - **Violates:** design record Q11 / CLAUDE.md: every persisted string goes through redaction. Here redaction sees a truncated token, which is too short to match.
-- **Reproduce:** detect `\bnpm\b`, then run `npm publish <176 × x> ghp_Zx9Qw3Er7Ty1Ui5Op2As8Df4Gh6Jk0Lm`. The ledger `broken` detail ends in `ghp_Zx9Qw3…`.
+- **Reproduce:** detect `\bnpm\b`, then run `npm publish <176 × x> <a GitHub personal access token: `ghp_` and 36 letters and digits>`. The ledger `broken` detail ends in `ghp_Zx9Qw3…`.
 - **Impact:** about 10 characters of a token prefix are kept in the git-tracked ledger. That is low risk, but it breaks the "secrets are never kept" promise.
 - **Fix:** `ledger.cap(redact(command), COMMAND_LIMIT)`, plus a test with the secret near the cap.
 - **Blocks approval:** no.
