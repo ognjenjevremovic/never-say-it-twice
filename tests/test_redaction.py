@@ -215,3 +215,107 @@ class SecretSaidInWordsTest(ProjectTest):
         text = "The build is green and the cache key is stable; the author is Grace"
         self.nsit("remember", text, "--why", "x")
         self.assertEqual(self.ledger()["rules"][0]["text"], text)
+
+
+class SaidInWordsKeepsProseTest(ProjectTest):
+    """Only a value that looks like a credential is redacted after a secret word, never prose, and never a
+    word that merely starts like one (REVIEW-11 N3)."""
+
+    KEPT = [
+        "Check that the token is valid before the call",
+        "Tell nobody: the secret is out",
+        "The secret is that nobody reads the docs.",
+        "The access key was revoked.",
+        "The tokenizer is slow on long files.",
+        "Our secretary is on leave until Friday.",
+        "Token is null when the user logs out",
+        "The api key: rotate monthly",
+        "Passwords are hashed with bcrypt; never store them in plain text.",
+        "The API token is valid for one hour, then refresh it.",
+        "Secrets are injected by CI; do not commit them.",
+        "The session token is short-lived.",
+        "Use password reset links, not temporary passwords",
+    ]
+    REDACTED = {
+        "the password is hunter2x for staging": "hunter2x",
+        "the token is Xk7pLm2q now": "Xk7pLm2q",
+        "the api key: Abc123xyz is old": "Abc123xyz",
+        "the secret is 'open sesame' here": "open sesame",
+        "the password is Tr0ub4dor&3 on prod": "Tr0ub4dor&3",
+        "client secret = s3cr3tval today": "s3cr3tval",
+        "the password is SuperSecretPassword today": "SuperSecretPassword",
+        "the passphrase is correct-horse-battery-staple today": "correct-horse-battery-staple",
+    }
+
+    def remember(self, text: str):
+        r = self.nsit("remember", text, "--why", "x", "--force-new")
+        self.assertEqual(r.code, 0, r)
+        return self.ledger()["rules"][-1]["text"], r.out
+
+    def test_prose_after_a_secret_word_is_kept_as_is(self):
+        for text in self.KEPT:
+            with self.subTest(text):
+                stored, out = self.remember(text)
+                self.assertEqual(stored, text)
+                self.assertNotIn("looked like a secret", out)
+
+    def test_a_credential_after_a_secret_word_is_redacted(self):
+        for text, value in self.REDACTED.items():
+            with self.subTest(text):
+                stored, out = self.remember(text)
+                self.assertNotIn(value, stored)
+                self.assertIn("[redacted]", stored)
+                self.assertIn("looked like a secret", out)
+
+    def test_the_sentence_end_survives_a_redacted_value(self):
+        stored, _out = self.remember("The staging password is hunter2x.")
+        self.assertEqual(stored, "The staging password is [redacted].")
+
+    def test_a_prompt_scope_in_plain_words_is_accepted(self):
+        r = self.nsit("remember", "Refresh the session", "--why", "x", "--when-prompt", "token is expired")
+        self.assertEqual(r.code, 0, r)
+        self.assertEqual(self.ledger()["rules"][0]["scope"]["prompts"], ["token is expired"])
+
+
+class OtherWordingsTest(ProjectTest):
+    """More ways to say a password in words (REVIEW-11 N4), with the same credential test as N3."""
+
+    FORMS = [
+        "use password {v} for deploys",
+        "the password for staging {v} works",
+        "password -> {v}",
+        "the token => {v}",
+        "the password, {v}, is old",
+        "login with {v} as the password",
+        "tokens were Ab9{n}x, {v}",
+        "secrets are {v} and Zq7{n}y",
+    ]
+    KEPT = [
+        "the password for staging is rotated weekly",
+        "Log in with SSO as the password manager suggests",
+        "Rotate the token, then restart the worker",
+        "Tokens were revoked, then reissued",
+        "SyntaxError: Unexpected token '=' in config.js",
+        "Parse error: unexpected token \"{\" at line 3",
+    ]
+
+    def test_each_form_never_reaches_a_written_file(self):
+        for n, form in enumerate(self.FORMS):
+            value = f"Wd{n}k" + "Pq7r"
+            with self.subTest(form):
+                prompt = "From now on: " + form.format(v=value, n=n)
+                self.hook("user-prompt-submit", {"session_id": f"s{n}", "prompt": prompt})
+                r = self.nsit("remember", f"Rule {n} for deploys", "--why", "reason not given", "--force-new",
+                              env={"NSIT_SESSION_ID": f"s{n}"})
+                self.assertEqual(r.code, 0, r)
+                extra = f"Ab9{n}x" if "Ab9" in form else f"Zq7{n}y" if "Zq7" in form else value
+                for path in self.written_files():
+                    text = path.read_text(encoding="utf-8")
+                    self.assertNotIn(value, text, path)
+                    self.assertNotIn(extra, text, path)
+
+    def test_prose_in_the_same_shapes_is_kept(self):
+        for text in self.KEPT:
+            with self.subTest(text):
+                self.nsit("remember", text, "--why", "x", "--force-new")
+                self.assertEqual(self.ledger()["rules"][-1]["text"], text)

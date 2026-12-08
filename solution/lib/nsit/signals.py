@@ -18,15 +18,15 @@ _DECISION = re.compile(
     r")\b",
     re.IGNORECASE,
 )
-# Decision words only outside a task sentence: "Keep the flag until the release ships" is a decision,
-# "Run the tests until they pass" is the task.
+# Decision words only outside a task sentence: "Keep the flag until the migration is done" is a decision,
+# "Run the tests until they pass" is the task. A place ("here", "in this project") or a file name is said of
+# decisions as often as of tasks, so it does not make a task sentence (REVIEW-11 N2).
 _WEAK = re.compile(r"\b(?:until|instead of|for now)\b", re.IGNORECASE)
 _TASK = re.compile(
-    r"\b(?:keep going|keep at it|carry on|keep trying|continue|retry|later|here|in this)\b"
-    r"|\bthis (?:function|file|loop|method|component|module|class|test|line|block|case|one)\b"
-    r"|\buntil (?:they|it|everything|all|the \w+|tests?|ci)\b[^.!?\n]{0,40}?"
-    r"\b(?:pass(?:es)?|green|works?|succeeds?|done|finish(?:es)?|compiles?|builds?|fixed|clean)\b"
-    r"|\b[\w-]+\.(?:m?js|cjs|tsx?|jsx|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|cs|php|sh|css|scss|html|sql)\b",
+    r"\b(?:keep going|keep at it|carry on|keep trying|continue|retry|later)\b"
+    r"|\bthis (?:function|loop|method|block|line|one)\b"
+    r"|\buntil (?:the )?(?:tests?|build|ci|it|they|everything|all(?: the)? tests)\b[^.!?\n]{0,40}?"
+    r"\b(?:pass(?:es)?|green|compiles?|builds?|succeeds?)\b",
     re.IGNORECASE,
 )
 _SUBJECT = re.compile(r"^\W*(?:we|i|you|our|the team|everyone|nobody)\b", re.IGNORECASE)
@@ -36,13 +36,16 @@ _STRONG = re.compile(
     r"\b(?:"
     r"from now on|going forward|from here on"
     r"|we decided|we agreed|let's agree|the rule is|remember (?:that|to)"
-    r"|don't ever|do not ever|stop (?:using|doing|running)|no more"
+    r"|don't ever|do not ever|stop (?:using|doing|running)|no more(?! than)"
     r")\b",
     re.IGNORECASE,
 )
 _NOT_A_VERB = (
     r"the|a|an|this|that|these|those|it|its|my|our|your|their|so|too|very|been|was|is|are|were|be|mind"
     r"|ever|again|in|on|at|for|with|of|to|when|if|and|or|but|not|happens|fails|works|returns|seems|gets|has|had"
+    # a complaint or a report, not an order: "you always break the build", "we never got the email"
+    r"|break|breaks|forget|forgets|got|did|saw|heard|knew|found|went|came|made|took|gave|told|said|thought"
+    r"|(?!(?:need|feed|seed|proceed|succeed|exceed|embed|speed)\b)[a-z]+ed"
 )
 # `always`/`never` and then a verb, where an order starts: a sentence or clause start, or after we/you.
 _ORDER = re.compile(

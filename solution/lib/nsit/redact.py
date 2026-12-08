@@ -7,11 +7,15 @@ MARK = "[redacted]"
 
 # Matched from the keyword on, with a bounded suffix, so the scan stays linear and a long prefix
 # (`SOME_SERVICE_..._PASSWORD`) is simply left in place.
-_SECRET_WORD = (
-    r"(?:password|passwd|pwd|passphrase|secret|token|api[ _-]?key|apikey|access[ _-]?key|private[ _-]?key|"
-    r"client[ _-]?secret)[\w.-]{0,80}?"
+_SECRET_KEY = (
+    r"(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|"
+    r"client[_-]?secret)[\w.-]{0,80}?|(?<![\w.-])auth(?:orization)?"
 )
-_SECRET_KEY = _SECRET_WORD + r"|(?<![\w.-])auth(?:orization)?"
+# A secret named in words: the whole word only, so `tokenizer` and `secretary` say nothing.
+_SPOKEN_KEY = (
+    r"\b(?:passwords?|passwd|pwds?|passphrases?|secrets?|tokens?|api[ _-]?keys?|apikeys?|access[ _-]?keys?"
+    r"|private[ _-]?keys?|client[ _-]?secrets?)\b"
+)
 
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
@@ -53,9 +57,58 @@ _VALUE = (
     r"|(?:(?:basic|bearer|token)[^\S\n]+)?[^\s\"',;][^\s,;]*)"
 )
 # `key: value` / `key=value` where the key names a secret.
-_KEY_VALUE = re.compile(r"(?i)(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)" + _VALUE)
-# The same said in words: "the password is …", "the tokens were …".
-_SAID_VALUE = re.compile(r"(?i)(" + _SECRET_WORD + r")([^\S\n]+(?:is|are|was|were)[^\S\n]+)" + _VALUE)
+_KEY_VALUE = re.compile(r"(?i)(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=](?!>)[^\S\n]*)" + _VALUE)
+# The same said in words ("the password is …", "the api key: …"): only a value that looks like a
+# credential goes, so "the token is valid" stays prose.
+_SAID_VALUE = re.compile(
+    r"(?i)(" + _SPOKEN_KEY + r")("
+    r"(?:[^\S\n]+(?:for|of|on|in)[^\S\n]+[\w.-]+)?"  # "the password for staging …"
+    r"(?:[^\S\n]+(?:is|are|was|were)[^\S\n]+|[^\S\n]*(?:->|=>|[:=,])[^\S\n]*|[^\S\n]+))"
+    r"(\"[^\"\n]*\"?|'[^'\n]*'?|[^\s,;\"']+)"
+    r"((?:[^\S\n]*(?:,|[^\S\n]and)[^\S\n]*(?:and[^\S\n]+)?[^\s,;\"']+)*)"  # "…, X and Y"
+)
+# "log in with X as the password"
+_SAID_BEFORE = re.compile(
+    r"(?i)(?<!\S)([^\s,;\"']+)([^\S\n]+as[^\S\n]+(?:(?:the|my|our|your|a)[^\S\n]+)?" + _SPOKEN_KEY + r")"
+)
+_TRAILING = ".,;:!?)"
+
+
+def _credential(value: str) -> bool:
+    """Quoted, or has a digit or a symbol, or is long and mixed case, or a long hyphenated passphrase."""
+    if value[:1] in "\"'":
+        return True
+    if not value or value == MARK:
+        return False
+    if re.search(r"[0-9]", value) or re.search(r"[^A-Za-z'\-]", value):
+        return True
+    mixed = bool(re.search(r"[A-Z]", value[1:])) and bool(re.search(r"[a-z]", value))
+    return len(value) >= 12 and mixed or "-" in value and len(value) >= 20
+
+
+def _redacted_value(value: str):
+    """`[redacted]` plus the sentence's own trailing punctuation, or None when it is no credential."""
+    core = value if value[:1] in "\"'" else value.rstrip(_TRAILING)
+    return MARK + value[len(core):] if _credential(core) else None
+
+
+def _redact_said(m) -> str:
+    if m.group(2).isspace() or not re.search(r"[:=,>]|\b(?:is|are|was|were)\b", m.group(2), re.I):
+        # Only a space before it ("use password X", "unexpected token '='"): a credential must look
+        # like one, unquoted, with a letter and a digit.
+        core = m.group(3).rstrip(_TRAILING)
+        if not re.fullmatch(r"(?=[^\"']*[A-Za-z])(?=[^\"']*[0-9])[^\"']{6,}", core):
+            return m.group(0)
+    first = _redacted_value(m.group(3))
+    if first is None:
+        return m.group(0)
+    rest = re.sub(r"[^\s,;\"']+", lambda v: _redacted_value(v.group(0)) or v.group(0), m.group(4))
+    return f"{m.group(1)}{m.group(2)}{first}{rest}"
+
+
+def _redact_said_before(m) -> str:
+    value = _redacted_value(m.group(1))
+    return m.group(0) if value is None else value + m.group(2)
 
 
 def _redact_value(m) -> str:
@@ -142,6 +195,7 @@ def redact(text: str) -> str:
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     text = _KEY_VALUE.sub(_redact_value, text)
-    text = _SAID_VALUE.sub(_redact_value, text)
+    text = _SAID_VALUE.sub(_redact_said, text)
+    text = _SAID_BEFORE.sub(_redact_said_before, text)
     text = _CANDIDATE.sub(_redact_random, text)
     return _redact_url_credentials(text)

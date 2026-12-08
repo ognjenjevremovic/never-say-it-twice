@@ -144,6 +144,12 @@ class MadeOnTheBranchTest(ConditionChecks):
         self.git("branch", "-d", "feat/x")
         self.assertMet(rid, f"branch feat/x ({tip}) is merged into HEAD")
 
+    def test_a_detached_head_at_the_branch_tip_is_not_a_merge(self):
+        rid, _tip = self.rule_on_branch_with_work()
+        self.git("checkout", "-q", "--detach", "feat/x")
+        self.assertNotMet(rid)
+        self.assertEqual(self.ledger()["rules"][0]["status"], "active")
+
     def test_deleted_without_a_merge_is_not_met(self):
         rid, _tip = self.rule_on_branch_with_work()
         self.git("checkout", "-q", "main")

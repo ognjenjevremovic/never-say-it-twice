@@ -90,9 +90,19 @@ TABLE = [
     ("Fix the login bug; it always fails on Safari.", D),
     ("Run the tests until they pass.", NONE),
     ("Refactor total.mjs for now, we can clean up later.", NONE),
-    ("Use map instead of a for loop here.", NONE),
+    ("Use map instead of a for loop here.", D),  # reads like "Use pnpm instead of npm here": nudge, no gate
     ("Write a test that the API never returns 500 on bad input.", D),
     ("Please keep going until the tests are green.", NONE),
+    # decisions with an end or a place still get the nudge (REVIEW-11 N2)
+    ("Keep the feature flag off until the migration is done.", D),
+    ("Use the staging DB until the new cluster works.", D),
+    ("Don't touch billing.py until the audit is finished.", D),
+    ("Use pnpm instead of npm here.", D),
+    ("Use Vitest instead of Jest in this project.", D),
+    ("In this repo, use tabs instead of spaces.", D),
+    ("Use config.ts instead of .env files.", D),
+    ("Keep the debug flag on until the release ships.", D),
+    ("Until the PR is merged, keep the old API.", D),
 ]
 
 # Strong phrases arm the Stop gate; every other decision signal only gets the nudge.
@@ -133,6 +143,18 @@ STRONG = [
     ("Should we always use pnpm?", False),
     ("Again: never edit the lockfile", True),
     ("Run it again", False),
+    ("Keep the feature flag off until the migration is done.", False),
+    ("Use pnpm instead of npm here.", False),
+    # complaints and reports, not orders (REVIEW-11 N7)
+    ("You always break the build when you touch this.", False),
+    ("You never forget the changelog, thanks.", False),
+    ("We never got the email from the API.", False),
+    ("We always used yarn before the migration.", False),
+    ("No more than 3 retries in this loop please.", False),
+    ("We never commit to main.", True),
+    ("You always run the linter first.", True),
+    ("We never need a lockfile bump for docs.", True),
+    ("No more default exports.", True),
 ]
 
 
