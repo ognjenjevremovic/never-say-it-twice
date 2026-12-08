@@ -138,6 +138,13 @@ class PairFixTest(FailureTest):
         self.assertEqual(state.get("pending_lessons", []), [])
         self.assertEqual(len(state["pending_failures"]), 1)
 
+    def test_pipeline_tails_and_cd_prefixes_do_not_decide_the_pair(self):
+        self.command_fails("npm test 2>&1 | tail -20")
+        self.work("cargo clippy 2>&1 | tail -20")
+        self.assertEqual(self.session().get("pending_lessons", []), [])
+        self.work("cd app && pnpm test")
+        self.assertEqual(self.session()["pending_lessons"][0]["fixed"], "cd app && pnpm test")
+
     def test_the_same_command_working_later_needs_no_lesson(self):
         self.command_fails("npm test")
         self.work("npm  test")

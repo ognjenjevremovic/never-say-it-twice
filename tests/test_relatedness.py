@@ -27,6 +27,20 @@ TABLE = [
     ("npm run", "pnpm exec", False),
     ("cargo test", "cargo test", False),
     ("nsit learn 'x' --why 'y'", "nsit learn 'x' --why 'z'", False),
+    # Shell operators, redirections and pipeline tails are never shared words.
+    ("npm test 2>&1 | tail -20", "cargo clippy 2>&1 | tail -20", False),
+    ("npm test > out.log", "make lint > out.log", False),
+    ("npm test && echo ok", "go vet && echo ok", False),
+    ("npm test; echo done", "go vet; echo done", False),
+    ("npm test || true", "go vet || true", False),
+    ("npm test 2>/dev/null", "go vet 2>/dev/null", False),
+    ("npm test >>build.log 2>&1", "go vet >>build.log 2>&1", False),
+    # Only the first command that does real work is compared, also behind `cd dir &&`.
+    ("npm test", "cd app && pnpm test", True),
+    ("cd app && npm test", "cd app && pnpm test", True),
+    ("npm test 2>&1 | tail -5", "pnpm test", True),
+    ("npm test && npm run lint", "pnpm lint", False),
+    ("cd app && ls", "cd app && cat x", False),
 ]
 
 
