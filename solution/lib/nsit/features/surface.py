@@ -10,14 +10,13 @@ from __future__ import annotations
 import os
 import re
 
-from .. import globs, ledger, render, state
+from .. import globs, guard, ledger, render, state
 from ..registry import on
 from .scope import scope_of
 
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
 AGAIN = "If the command already follows it, run it again unchanged."
-_NSIT = re.compile(r"\s*nsit(?:\s|$)")
 
 
 def _search(pattern: str, text: str) -> bool:
@@ -60,7 +59,7 @@ def command_gate(ctx):
     if ctx.event.get("tool_name") != "Bash" or not ctx.session_id:
         return None
     command = (ctx.event.get("tool_input") or {}).get("command")
-    if not isinstance(command, str) or _NSIT.match(command):
+    if not isinstance(command, str) or guard.is_own_command(command):  # nsit is never gated
         return None
     matching = [r for r in ledger.active(ledger.load(ctx.project))
                 if any(_search(p, command) for p in scope_of(r, "commands"))]

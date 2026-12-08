@@ -45,6 +45,15 @@ class CommandGateTest(ProjectTest):
         self.assertEqual(decision(self.bash("nsit retire r1 --why 'migrate is gone'"))[0], "allow")
         self.assertEqual(decision(self.bash("python manage.py migrate"))[0], "deny")
 
+    def test_a_matching_command_chained_after_nsit_is_still_surfaced(self):
+        for i, command in enumerate(("nsit list && python manage.py migrate",
+                                     "nsit help\npython manage.py migrate",
+                                     "nsit list | python manage.py migrate")):
+            with self.subTest(command=command):
+                verdict, reason = decision(self.bash(command, session=f"chain-{i}"))
+                self.assertEqual(verdict, "deny")
+                self.assertIn("[r1]", reason)
+
     def test_ended_rules_are_not_surfaced(self):
         data = self.ledger()
         data["rules"][0]["status"] = "ended"
