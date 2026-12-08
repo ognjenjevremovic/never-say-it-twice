@@ -27,6 +27,12 @@ class SessionStartTest(ProjectTest):
                        "nsit learn", "nsit retire", "nsit help"):
             self.assertIn(needle, text)
 
+    def test_protocol_says_nsit_runs_as_its_own_command(self):
+        text = self.protocol()
+        self.assertLessEqual(len(text), 1500)
+        for needle in ("its own command", "`;`", "`&&`", "pipe", "permission prompt"):
+            self.assertIn(needle, text)
+
     def test_protocol_states_facts_rather_than_orders(self):
         text = self.protocol().lower()
         for order in ("you must", "always ", "never ", "do not", "don't", "make sure"):
