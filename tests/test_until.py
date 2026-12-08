@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 
 from tests.support import ProjectTest, base_env
@@ -407,3 +409,21 @@ class MissingBaselineTest(ConditionChecks):
         self.git("merge", "-q", "--no-ff", "-m", "Merge branch 'redesign'", "redesign")
         self.git("branch", "-D", "redesign")
         self.assertMet(rid, "names branch redesign")
+
+
+class GitOncePerCallTest(GitProjectTest):
+    def test_one_prompt_asks_git_about_the_work_tree_once_whatever_the_number_of_rules(self):
+        for i in range(5):
+            self.nsit("remember", f"Rule {i}", "--why", "x", "--until", f"merged:branch{i}")
+        self.nsit("remember", "Rule c", "--why", "x", "--until", "commit:ship it")
+        bin_dir, log = self.tmp / "bin", self.tmp / "git.log"
+        bin_dir.mkdir()
+        (bin_dir / "git").write_text(f'#!/bin/sh\necho "$*" >> "{log}"\nexec "{shutil.which("git")}" "$@"\n')
+        (bin_dir / "git").chmod(0o755)
+        r = self.hook("user-prompt-submit", {"prompt": "hi"},
+                      env={"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
+        self.assertEqual(r.code, 0, r)
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum("--is-inside-work-tree" in c for c in calls), 1, calls)
+        self.assertEqual(sum("symbolic-ref" in c for c in calls), 1, calls)
+        self.assertEqual(sum("^{commit}" in c and "refs/" not in c for c in calls), 1, calls)
