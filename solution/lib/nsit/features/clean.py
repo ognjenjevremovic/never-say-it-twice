@@ -70,12 +70,12 @@ def _confirm(existing: dict, rule: dict) -> None:
     ledger.history(existing, "confirmed", redact(detail))
 
 
-def _to_replace(data: dict, args) -> list:
+def _to_replace(data: dict, new: dict, args) -> list:
     """The active rules `--replaces` names; an unknown or inactive id is a usage error."""
     found = []
     for rule_id in getattr(args, "replaces", None) or []:
         rule = ledger.find(data, rule_id)
-        if rule is None:
+        if rule is None or rule is new:
             raise cli.UsageError(f"nsit {args.command}: no rule {rule_id} to replace (see `nsit list --all`)")
         if rule.get("status") != "active":
             raise cli.UsageError(f"nsit {args.command}: {rule_id} is {rule.get('status')}; "
@@ -190,7 +190,7 @@ def _remove_lines(project, targets: list, rule: dict) -> list:
 
 def check(project, data: dict, rule: dict, args):
     others = [r for r in ledger.active(data) if r is not rule]
-    replaced = _to_replace(data, args)
+    replaced = _to_replace(data, rule, args)
     targets = _line_targets(project, args)
     same = next((r for r in others if _scope_key(r) == _scope_key(rule)
                  and similarity.duplicate(r.get("text", ""), rule["text"])), None)

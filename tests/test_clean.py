@@ -97,6 +97,11 @@ class RelatedRuleTest(CleanTest):
         self.assertIn("r1 is ended", r.err)
         self.assertEqual(self.ledger_path.read_bytes(), before)
 
+    def test_replaces_cannot_name_the_rule_being_kept(self):
+        r = self.remember("Use pnpm, not npm", "--replaces", "r2")
+        self.assertEqual(r.code, 2, r)
+        self.assert_unchanged()
+
     def test_an_unrelated_rule_is_kept_without_options(self):
         r = self.remember("Write tests next to the code they cover")
         self.assertEqual(r.code, 0, r)
