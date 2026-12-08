@@ -13,10 +13,16 @@ from pathlib import Path
 
 from .. import globs, persist, render
 from ..paths import RULE_FILE, Project
-from ..registry import rule_files, rule_option, rule_sentence
+from ..registry import on, rule_files, rule_option, rule_sentence
 
 SCOPE_DIR = RULE_FILE.with_suffix("")
 SLUG_LIMIT = 48
+
+PROTOCOL = (
+    "A rule for some folders adds --paths 'src/api/**[,glob]'; one about a command adds "
+    "--when-command '<python regex>'; one about a kind of task adds --when-prompt 'release[,words]'. "
+    "Such a rule loads or comes up only there."
+)
 
 
 def _globs_type(text: str) -> list:
@@ -138,3 +144,4 @@ def register():
                 _setter("prompts"), metavar="WORDS", type=_words_type)
     rule_sentence(describe)
     rule_files(render_folder_files, locate)
+    on("SessionStart", lambda ctx: {"context": PROTOCOL}, order=91)

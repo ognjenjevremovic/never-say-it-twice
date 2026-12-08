@@ -38,3 +38,11 @@ class MomentAndTaskOptionsTest(ProjectTest):
         r = self.nsit("remember", "Rule", "--why", "x", "--when-prompt", " , ")
         self.assertEqual(r.code, 2, r)
         self.assertFalse(self.ledger_path.exists())
+
+
+class ProtocolNamesScopeOptionsTest(ProjectTest):
+    def test_session_start_context_names_the_scope_options(self):
+        r = self.hook("session-start", {"hook_event_name": "SessionStart", "source": "startup"})
+        text = r.json()["hookSpecificOutput"]["additionalContext"]
+        for needle in ("--paths '", "--when-command '", "--when-prompt '"):
+            self.assertIn(needle, text)
