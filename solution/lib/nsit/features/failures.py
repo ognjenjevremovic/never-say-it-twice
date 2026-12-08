@@ -5,7 +5,7 @@ import hashlib
 import re
 import shlex
 
-from .. import ledger, persist, state
+from .. import ledger, persist, render, state
 from ..cli import UsageError
 from ..redact import redact
 from ..registry import command, on
@@ -57,11 +57,6 @@ def bash_command(ctx) -> str | None:
     return command
 
 
-def _sentence(text: str) -> str:
-    text = str(text or "").strip()
-    return text if text.endswith((".", "!", "?", "…")) else text + "."
-
-
 def lesson_for(project, command: str) -> dict | None:
     """The newest active lesson learned from this very command."""
     wanted = command_key(command)
@@ -85,8 +80,9 @@ def stop_repeat(ctx):
         lessons_shown=(data.get("lessons_shown") or []) + [rule.get("id")]))
     error = (rule.get("source") or {}).get("error") or "no error kept"
     return {"permission": "deny", "reason": (
-        f"This command failed here before ({error}). Lesson {rule.get('id')}: {_sentence(rule.get('text'))} "
-        f"Why: {_sentence(rule.get('why'))} Run it again unchanged if you are sure it applies now.")}
+        f"This command failed here before ({error}). Lesson {rule.get('id')}: "
+        f"{render.sentence(rule.get('text'))} Why: {render.sentence(rule.get('why'))} "
+        "Run it again unchanged if you are sure it applies now.")}
 
 
 def keep_failure(ctx):
@@ -106,7 +102,7 @@ def keep_failure(ctx):
     rule = lesson_for(ctx.project, command)
     if rule is None:
         return None
-    return {"context": f"Known: lesson {rule.get('id')}: {_sentence(rule.get('text'))}"}
+    return {"context": f"Known: lesson {rule.get('id')}: {render.sentence(rule.get('text'))}"}
 
 
 def count_failure(project, session_id, entry: dict) -> None:
