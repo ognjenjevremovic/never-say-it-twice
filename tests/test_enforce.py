@@ -254,7 +254,7 @@ class BlockPathsTest(EnforceTest):
         (self.root / "src").mkdir()
         (self.root / "src/checkout").symlink_to("../shared/checkout")
         self.assertEqual(self.pre_edit(str(self.root / "src/checkout/a.ts"))["permissionDecision"], "deny")
-        self.remember("Leave shared alone", "--why", "x", "--block-paths", "shared/**")
+        self.remember("Leave shared alone", "--why", "x", "--block-paths", "shared/**", "--force-new")
         (self.root / "app").symlink_to("shared")
         self.assertIn("rule r2", self.pre_edit("app/checkout/b.ts")["permissionDecisionReason"])
 
