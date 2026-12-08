@@ -34,6 +34,27 @@ class RedactionKeepsFilesValidTest(ProjectTest):
         self.assertNotIn("hunter2", (self.state_dir / "sessions" / "sess-1.json").read_text())
 
 
+class RedactionBoundsDoNotLeakTest(ProjectTest):
+    def test_long_secret_key_names(self):
+        key = "SOME_SERVICE_PRODUCTION_PRIMARY_DATABASE_ADMIN_PASS" + "WORD"
+        self.nsit("remember", f"Staging uses {key}: hunterxyz", "--why", "x")
+        self.assertNotIn("hunterxyz", self.ledger()["rules"][0]["text"])
+
+    def test_private_key_without_end_marker_is_redacted_to_the_end(self):
+        body = "QUJD/REVG/" * 700
+        self.nsit("remember", "Key: -----BEGIN " + "PRIVATE KEY----- " + body, "--why", "x")
+        text = self.ledger()["rules"][0]["text"]
+        self.assertNotIn("QUJD", text)
+        self.assertTrue(text.startswith("Key: [redacted]"))
+
+    def test_token_cut_at_the_prompt_window_never_reaches_the_excerpt(self):
+        token = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        self.hook("user-prompt-submit", {"prompt": " " * 1990 + "x " + token})
+        raw = (self.state_dir / "sessions" / "sess-1.json").read_text()
+        self.assertNotIn("A1b2C3", raw)
+        self.assertNotIn("gh" + "p_", raw)
+
+
 class RedactionSpeedTest(ProjectTest):
     """100 KB of text that used to make the secret-key pattern rescan itself redacts in under 0.5 s."""
 

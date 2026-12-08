@@ -5,16 +5,34 @@ import re
 
 MARK = "[redacted]"
 
-# Bounded on both sides, so a long run of word characters is never rescanned (linear time).
+# Matched from the keyword on, with a bounded suffix, so the scan stays linear and a long prefix
+# (`SOME_SERVICE_..._PASSWORD`) is simply left in place.
 _SECRET_KEY = (
-    r"[\w.-]{0,40}?(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
-    r"private[_-]?key|client[_-]?secret)[\w.-]{0,40}|auth(?:orization)?"
+    r"(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|"
+    r"client[_-]?secret)[\w.-]{0,80}?|(?<![\w.-])auth(?:orization)?"
 )
+
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z ]{0,40}PRIVATE KEY-----")
+
+
+def _redact_private_keys(text: str) -> str:
+    """A private key block goes whole, up to its END line, or to the end of the text without one."""
+    out, pos = [], 0
+    while True:
+        begin = _PEM_BEGIN.search(text, pos)
+        if not begin:
+            out.append(text[pos:])
+            return "".join(out)
+        out.append(text[pos:begin.start()] + MARK)
+        end = _PEM_END.search(text, begin.end())
+        if not end:
+            return "".join(out)
+        pos = end.end()
+
 
 # Ordered: whole blocks and structured forms first, then key=value, then anything that looks random.
 _PATTERNS = [
-    (re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:.{0,5000}?-----END [A-Z ]{0,40}PRIVATE KEY-----)?", re.S),
-     MARK),
     (re.compile(r"(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,30}://)[^/\s:@]{0,200}:\S{0,200}@(?=[^\s@]{0,200}(?:[/\s]|$))"),
      r"\1" + MARK + "@"),
     (re.compile(r"\b([Bb]earer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 " + MARK),
@@ -28,7 +46,7 @@ _PATTERNS = [
 # `key: value` / `key=value` where the key names a secret. A value never starts at a quote or
 # whitespace: a quoted value starts after its opening quote and runs to the matching quote or line end.
 _KEY_VALUE = re.compile(
-    r"(?i)(?<![\w.-])(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)(?!\[redacted\])"
+    r"(?i)(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)(?!\[redacted\])"
     r"(?:(\")[^\S\n]*[^\s\"][^\"\n]*"
     r"|(')[^\S\n]*[^\s'][^'\n]*"
     r"|(?:(?:basic|bearer|token)[^\S\n]+)?[^\s\"',;][^\s,;]*)"
@@ -56,6 +74,7 @@ def redact(text: str) -> str:
     """Replace anything that looks like a secret with `[redacted]`."""
     if not text:
         return text
+    text = _redact_private_keys(text)
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     text = _KEY_VALUE.sub(_redact_value, text)

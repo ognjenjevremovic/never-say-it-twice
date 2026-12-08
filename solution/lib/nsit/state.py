@@ -48,8 +48,16 @@ def update(project: Project, session_id: str | None, change) -> dict:
 
 def excerpt(text: str) -> str:
     """Redact a bounded window of the prompt first, then cut it, so no secret is cut in half."""
-    window = " ".join(str(text)[:REDACT_WINDOW].split())
-    return redact(window)[:EXCERPT_LIMIT]
+    text = str(text)
+    window = text[:REDACT_WINDOW]
+    if len(text) > REDACT_WINDOW and not text[REDACT_WINDOW].isspace():
+        # The window cut a word in two. Drop its first half, unless the window is that one word:
+        # then no whitespace collapses and the excerpt ends long before the cut.
+        cut = len(window)
+        while cut and not window[cut - 1].isspace():
+            cut -= 1
+        window = window[:cut] or window
+    return redact(" ".join(window.split()))[:EXCERPT_LIMIT]
 
 
 def prune(project: Project, days: int = KEEP_DAYS) -> None:
