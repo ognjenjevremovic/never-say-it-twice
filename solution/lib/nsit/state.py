@@ -12,6 +12,7 @@ from .paths import Project
 from .redact import redact
 
 EXCERPT_LIMIT = 280
+REDACT_WINDOW = 2000
 KEEP_DAYS = 7
 
 
@@ -46,7 +47,9 @@ def update(project: Project, session_id: str | None, change) -> dict:
 
 
 def excerpt(text: str) -> str:
-    return redact(" ".join(str(text).split()))[:EXCERPT_LIMIT]
+    """Redact a bounded window of the prompt first, then cut it, so no secret is cut in half."""
+    window = " ".join(str(text)[:REDACT_WINDOW].split())
+    return redact(window)[:EXCERPT_LIMIT]
 
 
 def prune(project: Project, days: int = KEEP_DAYS) -> None:

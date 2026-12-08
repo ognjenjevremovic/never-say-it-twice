@@ -32,3 +32,37 @@ class RedactionKeepsFilesValidTest(ProjectTest):
         self.prompt("x" * 274 + " pwd: hunter2")
         self.assertEqual(self.session()["turn"], 1)
         self.assertNotIn("hunter2", (self.state_dir / "sessions" / "sess-1.json").read_text())
+
+
+class RedactionSpeedTest(ProjectTest):
+    """100 KB of text that used to make the secret-key pattern rescan itself redacts in under 0.5 s."""
+
+    BLOBS = {
+        "a-a-": "a-" * 50_000,
+        "dotted": "a." * 50_000,
+        "url-safe": "Zm9v-YmFy_" * 10_000,
+        "scheme-like": "a+b." * 25_000,
+        "url starts": "x://:" * 20_000,
+        "key headers": ("-----BEGIN " + "PRIVATE KEY----- ") * 4_000,
+    }
+
+    def timed(self, run) -> float:
+        import time
+        start = time.monotonic()
+        result = run()
+        self.assertEqual(result.code, 0, result)
+        return time.monotonic() - start
+
+    def test_prompt_hook_redacts_a_large_paste_quickly(self):
+        small = self.timed(lambda: self.hook("user-prompt-submit", {"prompt": "hi"}))
+        for name, blob in self.BLOBS.items():
+            with self.subTest(name):
+                big = self.timed(lambda: self.hook("user-prompt-submit", {"prompt": blob}))
+                self.assertLess(big - small, 0.5)
+
+    def test_remember_redacts_a_large_argument_quickly(self):
+        small = self.timed(lambda: self.nsit("remember", "hi", "--why", "x"))
+        for name, blob in self.BLOBS.items():
+            with self.subTest(name):
+                big = self.timed(lambda: self.nsit("remember", blob, "--why", "x"))
+                self.assertLess(big - small, 0.5)

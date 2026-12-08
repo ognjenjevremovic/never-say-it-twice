@@ -5,15 +5,18 @@ import re
 
 MARK = "[redacted]"
 
+# Bounded on both sides, so a long run of word characters is never rescanned (linear time).
 _SECRET_KEY = (
-    r"[\w.-]*?(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
-    r"private[_-]?key|client[_-]?secret)[\w.-]*|auth(?:orization)?"
+    r"[\w.-]{0,40}?(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|"
+    r"private[_-]?key|client[_-]?secret)[\w.-]{0,40}|auth(?:orization)?"
 )
 
 # Ordered: whole blocks and structured forms first, then key=value, then anything that looks random.
 _PATTERNS = [
-    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----)?", re.S), MARK),
-    (re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]*:\S*@(?=[^\s@]*(?:[/\s]|$))"), r"\1" + MARK + "@"),
+    (re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:.{0,5000}?-----END [A-Z ]{0,40}PRIVATE KEY-----)?", re.S),
+     MARK),
+    (re.compile(r"(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,30}://)[^/\s:@]{0,200}:\S{0,200}@(?=[^\s@]{0,200}(?:[/\s]|$))"),
+     r"\1" + MARK + "@"),
     (re.compile(r"\b([Bb]earer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 " + MARK),
     (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"), MARK),
     (re.compile(
@@ -25,7 +28,7 @@ _PATTERNS = [
 # `key: value` / `key=value` where the key names a secret. A value never starts at a quote or
 # whitespace: a quoted value starts after its opening quote and runs to the matching quote or line end.
 _KEY_VALUE = re.compile(
-    r"(?i)\b(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)(?!\[redacted\])"
+    r"(?i)(?<![\w.-])(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)(?!\[redacted\])"
     r"(?:(\")[^\S\n]*[^\s\"][^\"\n]*"
     r"|(')[^\S\n]*[^\s'][^'\n]*"
     r"|(?:(?:basic|bearer|token)[^\S\n]+)?[^\s\"',;][^\s,;]*)"
