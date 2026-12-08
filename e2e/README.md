@@ -15,7 +15,7 @@ e2e/run.py remember --keep           # keep the temporary project copy and the s
 e2e/run.py remember --model sonnet   # passed to claude --model
 ```
 
-Other options: `--timeout SECONDS` per claude session (default 900), `--results-dir DIR` (default `e2e/results`). Needs Python 3.9+, git, node and `claude` on `PATH`.
+Other options: `--timeout SECONDS` per claude session (default 900), `--results-dir DIR` (default `e2e/results`), `--tmp-root DIR`: an existing folder the temporary project copy goes in (default: the system temp folder). Needs Python 3.9+, git, node and `claude` on `PATH`.
 
 | Name | Job |
 |---|---|

@@ -31,6 +31,13 @@ class TempDirTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="nsit-e2e-test-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
+    def remove_later(self, path: Path) -> None:
+        """Registers a cleanup, refusing any target outside this test's own temporary folder."""
+        path = Path(path).resolve()
+        self.assertNotEqual(path, self.tmp)
+        self.assertIn(self.tmp, path.parents, f"cleanup target {path} is outside {self.tmp}")
+        self.addCleanup(shutil.rmtree, path, True)
+
 
 class ReportTest(TempDirTest):
     rows = [report.Row("S1", "an active pnpm rule", True, "r1: Use pnpm"),
@@ -135,6 +142,17 @@ class CliTest(TempDirTest):
         self.assertIn("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", proc.stdout)
         self.assertIn("pnpm add zod", proc.stdout)
 
+    def test_cleanup_refuses_targets_outside_the_tests_own_folder(self):
+        for outside in (self.tmp.parent, self.tmp, Path(tempfile.gettempdir())):
+            with self.assertRaises(AssertionError):
+                self.remove_later(outside)
+
+    def test_a_missing_tmp_root_is_a_usage_error(self):
+        proc = run_py("stale", "--tmp-root", str(self.tmp / "missing"))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--tmp-root", proc.stderr)
+        self.assertFalse((self.tmp / "missing").exists())
+
     def test_unknown_scenario_is_a_usage_error(self):
         proc = run_py("--dry-run", "nope")
         self.assertEqual(proc.returncode, 2)
@@ -151,11 +169,12 @@ class CliTest(TempDirTest):
         self.assertIn("CLAUDE.md:", files[0].read_text())
 
     def test_keep_leaves_the_project_copy_as_a_committed_git_repo(self):
-        proc = run_py("stale", "--keep", "--results-dir", str(self.tmp / "results"))
+        proc = run_py("stale", "--keep", "--results-dir", str(self.tmp / "results"), "--tmp-root", str(self.tmp))
         kept = [line.split("kept at ", 1)[1].strip() for line in proc.stdout.splitlines() if "kept at " in line]
-        self.assertEqual(len(kept), 1, proc.stdout)
-        root = Path(kept[0])
-        self.addCleanup(shutil.rmtree, root.parent, True)
+        self.assertEqual(len(kept), 1, proc.stdout + proc.stderr)
+        root = Path(kept[0]).resolve()
+        self.assertEqual(root.parent, self.tmp)
+        self.remove_later(root)
         branch = subprocess.run(["git", "-C", str(root / "project"), "branch", "--show-current"],
                                 capture_output=True, text=True).stdout.strip()
         self.assertEqual(branch, "main")
