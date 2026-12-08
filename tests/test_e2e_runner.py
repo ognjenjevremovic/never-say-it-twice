@@ -155,7 +155,7 @@ class CliTest(TempDirTest):
         kept = [line.split("kept at ", 1)[1].strip() for line in proc.stdout.splitlines() if "kept at " in line]
         self.assertEqual(len(kept), 1, proc.stdout)
         root = Path(kept[0])
-        self.addCleanup(shutil.rmtree, root.parent, True)
+        self.addCleanup(shutil.rmtree, root, True)
         branch = subprocess.run(["git", "-C", str(root / "project"), "branch", "--show-current"],
                                 capture_output=True, text=True).stdout.strip()
         self.assertEqual(branch, "main")

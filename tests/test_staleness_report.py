@@ -68,7 +68,7 @@ class StalenessReportTest(ProjectTest):
                                                                                **tool_input)))
 
     def test_at_most_eight_findings_then_the_rest_later(self):
-        (self.root / "CLAUDE.md").write_text("".join(f"`gone/{i:02}`\n" for i in range(11)))
+        (self.root / "CLAUDE.md").write_text("".join(f"`src/gone{i:02}.py`\n" for i in range(11)))
         text = context(self.hook("session-start", {"source": "startup"}))
         lines = [l for l in text.splitlines() if l.startswith("- CLAUDE.md:")]
         self.assertEqual(len(lines), 8)

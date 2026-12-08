@@ -20,8 +20,8 @@ The plugin approves an nsit call that is its own command, so it runs without a p
 one chained with `;`, `&&` or a pipe waits for the person's approval instead.
 
 Other commands: nsit learn '<what works>' --why '<what failed>' keeps a lesson after a failed command and the one \
-that worked; nsit retire <id> --why '<reason>' ends a rule that no longer holds; nsit list shows the kept rules; \
-nsit help lists every option."""
+that worked; nsit retire <id> --why '<reason>' ends a rule; --until 'merged:<branch>' ends one \
+by itself; nsit update <id> changes one; nsit help lists every option."""
 
 
 def refresh(ctx):

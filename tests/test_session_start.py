@@ -7,11 +7,6 @@ import time
 from tests.support import ProjectTest
 
 
-# ISSUE-09 consolidates the protocol back under 1500 characters; until then the scope and end-condition
-# paragraphs, each written to fit alone, sit side by side.
-PROTOCOL_LIMIT = 1700
-
-
 class SessionStartTest(ProjectTest):
     def start(self):
         r = self.hook("session-start", {"hook_event_name": "SessionStart", "source": "startup"})
@@ -25,7 +20,7 @@ class SessionStartTest(ProjectTest):
 
     def test_protocol_is_short_and_names_everything_needed(self):
         text = self.protocol()
-        self.assertLessEqual(len(text), PROTOCOL_LIMIT)
+        self.assertLessEqual(len(text), 1500)
         for needle in (".claude/rules/never-say-it-twice.md", "decision", "preference",
                        "convention", "name", "correction", "in passing",
                        "nsit remember '", "--why '", "reason not given",
@@ -34,7 +29,7 @@ class SessionStartTest(ProjectTest):
 
     def test_protocol_says_nsit_runs_as_its_own_command(self):
         text = self.protocol()
-        self.assertLessEqual(len(text), PROTOCOL_LIMIT)
+        self.assertLessEqual(len(text), 1500)
         for needle in ("its own command", "`;`", "`&&`", "pipe", "permission prompt"):
             self.assertIn(needle, text)
 

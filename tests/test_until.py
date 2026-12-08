@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 
 from tests.support import ProjectTest, base_env
@@ -61,7 +63,10 @@ class UntilOptionTest(GitProjectTest):
         self.git("tag", "v1.0.0")
         self.git("tag", "other")
         self.nsit("remember", "Freeze the API", "--why", "release", "--until", "tag:v*")
-        self.assertEqual(self.ledger()["rules"][0]["until"]["tags"], ["v1.0.0"])
+        until = self.ledger()["rules"][0]["until"]
+        self.assertEqual(len(until["tags"]), 1)
+        self.assertRegex(until["tags"][0], r"^[0-9a-f]{16}$")
+        self.assertNotIn("v1.0.0", json.dumps(until))
 
     def test_a_condition_redaction_would_change_is_refused(self):
         secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
@@ -80,8 +85,8 @@ class UntilOptionTest(GitProjectTest):
         self.assertIsNone(ledger["rules"][0]["until"]["baseline"])
 
 
-class ConditionTableTest(GitProjectTest):
-    """Each condition kind, met and unmet, read back through `nsit check`."""
+class ConditionChecks(GitProjectTest):
+    """Helpers that read condition results back through `nsit check`."""
 
     def remember(self, condition: str) -> str:
         # A number per rule: rules differing only in punctuation would be one rule, confirmed again.
@@ -105,6 +110,11 @@ class ConditionTableTest(GitProjectTest):
 
     def assertNotMet(self, rule_id: str, project=None):
         self.assertTrue(self.result(rule_id, project).endswith(": not met"))
+
+
+
+class ConditionTableTest(ConditionChecks):
+    """Each condition kind, met and unmet."""
 
     def test_branch_merged_with_commits(self):
         rid = self.remember("merged:redesign")
@@ -151,6 +161,20 @@ class ConditionTableTest(GitProjectTest):
         self.assertNotMet(rid)
         self.git("tag", "v1.1.0")
         self.assertMet(rid, "tag v1.1.0 was created")
+
+    def test_a_pre_existing_tag_that_looks_like_a_token_is_not_new(self):
+        old = "release-9f8e7d6c5b4a39281706f5e4d3c2b1a0ffeeddcc"
+        self.git("tag", old)
+        rid = self.remember("tag:release-*")
+        self.assertNotIn("[redacted]", self.ledger_path.read_text())
+        self.assertNotMet(rid)
+        self.git("tag", "release-2")
+        self.assertMet(rid, "tag release-2 was created")
+
+    def test_a_tag_glob_that_redaction_would_change_is_refused(self):
+        r = self.nsit("remember", "R", "--why", "x", "--until", "tag:ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8*")
+        self.assertEqual(r.code, 2, r)
+        self.assertIn("secret", r.err)
 
     def test_each_version_operator(self):
         (self.root / "package.json").write_text('{"name": "app", "version": "2.1.0"}')
@@ -277,5 +301,133 @@ class EndingTest(GitProjectTest):
 class ProtocolTest(ProjectTest):
     def test_session_start_names_until_and_update(self):
         context = self.hook("session-start", {"source": "startup"}).json()["hookSpecificOutput"]["additionalContext"]
-        for needle in ("--until '", "merged:<branch>", "date:YYYY-MM-DD", "nsit update <id>"):
+        for needle in ("--until 'merged:<branch>' ends one by itself", "nsit update <id>"):
             self.assertIn(needle, context)
+
+
+class MergeSubjectTest(ConditionChecks):
+    """`merged:<b>` through the merge subject: only a merge of <b> itself into the current line."""
+
+    def merge_with_subject(self, subject: str) -> str:
+        self.git("checkout", "-q", "-b", "side")
+        self.commit("side work")
+        self.git("checkout", "-q", "main")
+        self.commit("main work")
+        self.git("merge", "-q", "--no-ff", "-m", subject, "side")
+        self.git("branch", "-D", "side")
+        return self.git("rev-parse", "--short", "HEAD")
+
+    def test_merge_subjects_that_name_the_branch_as_the_source(self):
+        for subject in ("Merge branch 'redesign'", "Merge branch 'redesign' into main",
+                        "Merge branch 'redesign' into 'main'", "Merge pull request #12 from ada/redesign",
+                        "merge pull request #12 from ada/Redesign",
+                        "Merge remote-tracking branch 'origin/redesign'",
+                        "Merge branch 'redesign' of github.com:acme/app"):
+            with self.subTest(subject):
+                rid = self.remember("merged:redesign")
+                sha = self.merge_with_subject(subject)
+                self.assertMet(rid, f"merge commit {sha} names branch redesign")
+
+    def test_merge_subjects_that_do_not_merge_the_branch(self):
+        for condition, subject in (
+                ("merged:redesign", "Merge branch 'main' into redesign"),
+                ("merged:redesign", "Merge branch 'main' into 'redesign'"),
+                ("merged:redesign", "Merge branch 'redesign' of github.com:acme/app into redesign"),
+                ("merged:redesign", "Merge branch 'redesign-v2'"),
+                ("merged:redesign", "Merge branch 'old-redesign'"),
+                ("merged:redesign", "Merge branch 'feature/redesign'"),
+                ("merged:redesign", "Merge pull request #3 from ada/redesign-v2"),
+                ("merged:redesign", "Merge pull request #7 from acme/team/redesign"),
+                ("merged:redesign", "Merge remote-tracking branch 'origin/redesign2'"),
+                ("merged:redesign", "Merge the redesign notes"),
+                ("merged:ui", "Merge branch 'build-fix'"),
+                ("merged:ui", "Merge branch 'b-ui-ld'")):
+            with self.subTest(subject):
+                rid = self.remember(condition)
+                self.merge_with_subject(subject)
+                self.assertNotMet(rid)
+
+    def test_a_non_merge_commit_with_a_merge_subject_does_not_count(self):
+        rid = self.remember("merged:redesign")
+        self.commit("Merge branch 'redesign'")
+        self.assertNotMet(rid)
+
+    def test_merging_main_into_the_branch_while_on_it_is_not_met(self):
+        self.git("checkout", "-q", "-b", "redesign")
+        self.commit("step")
+        rid = self.remember("merged:redesign")
+        self.git("checkout", "-q", "main")
+        self.commit("hotfix")
+        self.git("checkout", "-q", "redesign")
+        self.git("merge", "-q", "--no-edit", "main")
+        self.assertNotMet(rid)
+
+
+class BadPathTest(GitProjectTest):
+    def test_a_path_the_system_cannot_check_is_skipped_logged_and_others_still_end(self):
+        self.nsit("remember", "A", "--why", "b", "--until", "exists:" + "a" * 300)
+        self.nsit("remember", "B", "--why", "b", "--until", "date:2000-01-01")
+        r = self.nsit("check")
+        self.assertEqual(r.code, 0, r)
+        self.assertIn("r1 until `" + "a" * 300 + "` exists: not met", r.out)
+        hook = self.hook("user-prompt-submit", {"prompt": "hi"})
+        self.assertIn("Rule r2 ended", hook.out)
+        self.assertEqual([x["status"] for x in self.ledger()["rules"]], ["active", "ended"])
+        log = (self.state_dir / "errors.log").read_text()
+        self.assertIn("r1", log)
+        self.assertIn("File name too long", log)
+
+
+class MissingBaselineTest(ConditionChecks):
+    """A baseline commit that is gone (history rewritten, shallow clone): measure from the creation time."""
+
+    def forget_baselines(self):
+        data = self.ledger()
+        for rule in data["rules"]:
+            rule["until"]["baseline"] = "deadbeef0000"
+        self.ledger_path.write_text(json.dumps(data))
+
+    def test_merged_and_commit_fall_back_to_the_creation_time_and_say_so(self):
+        merged = self.remember("merged:redesign")
+        commit = self.remember("commit:ship it")
+        self.forget_baselines()
+        line = self.result(merged)
+        self.assertTrue(line.endswith(": not met; baseline commit deadbeef0000 not found, measured from "
+                                      + self.ledger()["rules"][0]["created"]), line)
+        self.git("checkout", "-q", "-b", "redesign")
+        tip = self.commit("redesign work")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--ff-only", "redesign")
+        sha = self.commit("Ship it")
+        self.assertMet(merged, f"branch redesign ({tip}) is merged into HEAD); baseline commit deadbeef0000 "
+                               "not found, measured from ")
+        self.assertMet(commit, f'commit {sha} mentions "ship it"); baseline commit deadbeef0000 not found')
+
+    def test_the_merge_subject_path_falls_back_too(self):
+        rid = self.remember("merged:redesign")
+        self.forget_baselines()
+        self.git("checkout", "-q", "-b", "redesign")
+        self.commit("redesign work")
+        self.git("checkout", "-q", "main")
+        self.commit("main work")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge branch 'redesign'", "redesign")
+        self.git("branch", "-D", "redesign")
+        self.assertMet(rid, "names branch redesign")
+
+
+class GitOncePerCallTest(GitProjectTest):
+    def test_one_prompt_asks_git_about_the_work_tree_once_whatever_the_number_of_rules(self):
+        for i in range(5):
+            self.nsit("remember", f"Rule {i}", "--why", "x", "--until", f"merged:branch{i}")
+        self.nsit("remember", "Rule c", "--why", "x", "--until", "commit:ship it")
+        bin_dir, log = self.tmp / "bin", self.tmp / "git.log"
+        bin_dir.mkdir()
+        (bin_dir / "git").write_text(f'#!/bin/sh\necho "$*" >> "{log}"\nexec "{shutil.which("git")}" "$@"\n')
+        (bin_dir / "git").chmod(0o755)
+        r = self.hook("user-prompt-submit", {"prompt": "hi"},
+                      env={"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
+        self.assertEqual(r.code, 0, r)
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum("--is-inside-work-tree" in c for c in calls), 1, calls)
+        self.assertEqual(sum("symbolic-ref" in c for c in calls), 1, calls)
+        self.assertEqual(sum("^{commit}" in c and "refs/" not in c for c in calls), 1, calls)
