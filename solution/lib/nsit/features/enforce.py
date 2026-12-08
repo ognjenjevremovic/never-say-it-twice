@@ -15,7 +15,18 @@ from ..redact import redact
 from ..registry import on, rule_option, rule_sentence
 
 
+SECRET_SHAPED = "This pattern looks like it holds a secret; write it without the secret."
+
+
+def _unredacted(value: str) -> str:
+    """Patterns are validated, never redacted: a redacted pattern would match something else."""
+    if redact(value) != value:
+        raise argparse.ArgumentTypeError(SECRET_SHAPED)
+    return value
+
+
 def _regex(value: str) -> str:
+    _unredacted(value)
     if not value.strip():
         raise argparse.ArgumentTypeError("the pattern must not be empty")
     try:
@@ -42,6 +53,8 @@ def _globs(value: str) -> list:
     items = [g.strip() for g in _top_level_split(value)]
     if not all(items):
         raise argparse.ArgumentTypeError(f"an empty glob: {value!r}")
+    for item in items:
+        _unredacted(item)
     try:
         return globs.validate(items)
     except ValueError as exc:

@@ -275,3 +275,20 @@ class InactiveRuleTest(EnforceTest):
                  "tool_input": {"file_path": str(self.root / "src/a.ts"), "content": "x"}}
         self.assertEqual(self.hook("pre-tool-use", event).out.strip(), "")
         self.assertEqual(self.ledger()["rules"][1]["enforce"]["breaks"], 0)
+
+
+class SecretShapedPatternTest(EnforceTest):
+    MESSAGE = "This pattern looks like it holds a secret; write it without the secret."
+
+    def test_a_pattern_redaction_would_change_is_refused_not_rewritten(self):
+        for flag, value in (("--block-command", r"token=\S+"), ("--detect-command", r"api_key:\s*\w+"),
+                            ("--block-paths", "build/aZ9qW3eR7tY1uI5oP2aS8dF4gH6jK0lM/**")):
+            r = self.nsit("remember", "No tokens", "--why", "they leak", flag, value)
+            self.assertEqual(r.code, 2, (flag, r))
+            self.assertIn(self.MESSAGE, r.err)
+            self.assertFalse(self.ledger_path.exists(), flag)
+
+    def test_a_pattern_without_a_secret_is_stored_exactly(self):
+        self.remember("No tokens on the command line", "--why", "they leak", "--block-command", r"\btoken=")
+        self.assertEqual(self.ledger()["rules"][0]["enforce"]["block_commands"], [r"\btoken="])
+        self.assertEqual(self.pre_bash("curl x?token=abc")["permissionDecision"], "deny")
