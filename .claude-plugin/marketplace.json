@@ -3,6 +3,9 @@
   "owner": {
     "name": "Ognjen Jevremovic"
   },
+  "metadata": {
+    "description": "The never-say-it-twice plugin: a project memory for Claude Code."
+  },
   "plugins": [
     {
       "name": "never-say-it-twice",
