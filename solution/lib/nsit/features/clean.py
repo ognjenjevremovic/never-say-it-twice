@@ -4,7 +4,8 @@ A near-duplicate of an active rule with the same scope confirms that rule instea
 related to an active one is refused until it says `--replaces <id>` (the old rule ends, linked both ways)
 or `--force-new`; one related to a line of a human instruction file (the scanner's file list, which leaves
 out the plugin's own files) is refused until it says `--replaces-line <file>:<line>` or `--force-new`.
-The scanner reports near-duplicate lines across instruction files.
+The scanner reports near-duplicate lines across instruction files, and session start asks for a merge
+when the always-on file grows past ALWAYS_ON_CAP rules.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from .. import cli, ledger, persist, render, scanner, similarity
 from ..redact import redact
-from ..registry import rule_check, rule_words
+from ..registry import on, rule_check, rule_words
 
 RELATED_RULES = "Refused: the new rule touches what these active rules say:"
 RULES_ADVICE = "Run again with --replaces <id> if the new rule changes it, or --force-new if both should stay."
@@ -263,6 +264,17 @@ def cross_file_duplicates(scan) -> list:
     return found
 
 
+ALWAYS_ON_CAP = 30
+
+
+def size_notice(ctx):
+    count = sum(1 for r in ledger.active(ledger.load(ctx.project)) if render.is_everywhere(r))
+    if count <= ALWAYS_ON_CAP:
+        return None
+    return {"context": f"The always-on project memory holds {count} rules; merge related ones "
+                       "(nsit update / nsit retire) to keep it short."}
+
+
 def replaces_words(rule: dict):
     ids = rule.get("replaces")
     return f"replaces {', '.join(ids)}" if isinstance(ids, list) and ids else None
@@ -282,3 +294,4 @@ def register():
     )
     rule_words(replaces_words)
     scanner.add_check(cross_file_duplicates)
+    on("SessionStart", size_notice, order=96)

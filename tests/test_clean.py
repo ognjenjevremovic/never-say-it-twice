@@ -262,3 +262,33 @@ class CrossFileDuplicateTest(CleanTest):
                       "same thing. Keep one.", found)
         self.assertEqual(len(found), 2, found)
         self.assertFalse([f for f in found if f.count("never-say-it-twice") > 1], found)
+
+
+class SizeNoticeTest(CleanTest):
+    NOTICE = ("The always-on project memory holds {n} rules; merge related ones (nsit update / nsit retire) "
+              "to keep it short.")
+
+    def keep_ledger(self, everywhere: int, scoped: int = 0, ended: int = 0):
+        import json
+        rules = []
+        for n in range(everywhere + scoped + ended):
+            paths = ["web/**"] if everywhere <= n < everywhere + scoped else []
+            rules.append({"id": f"r{n + 1}", "kind": "decision", "text": f"Rule number {n + 1}", "why": "x",
+                          "by": "Ada", "created": "2026-12-01T00:00:00Z", "source": {"type": "chat"},
+                          "scope": {"paths": paths, "commands": [], "prompts": []}, "until": None,
+                          "status": "ended" if n >= everywhere + scoped else "active", "history": []})
+        self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        self.ledger_path.write_text(json.dumps({"version": 1, "rules": rules, "failures": []}))
+
+    def context(self) -> str:
+        r = self.hook("session-start", {"hook_event_name": "SessionStart", "source": "startup"})
+        self.assertEqual(r.code, 0, r)
+        return r.json()["hookSpecificOutput"]["additionalContext"]
+
+    def test_more_than_30_always_on_rules_ask_for_a_merge(self):
+        self.keep_ledger(31, scoped=3, ended=2)
+        self.assertIn(self.NOTICE.format(n=31), self.context())
+
+    def test_30_always_on_rules_are_fine(self):
+        self.keep_ledger(30, scoped=5, ended=5)
+        self.assertNotIn("always-on project memory holds", self.context())
