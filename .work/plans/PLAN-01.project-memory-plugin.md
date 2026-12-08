@@ -67,25 +67,24 @@ Updated as work lands. Times are UTC, 2026-12-08.
 
 | Issue | Branch | State |
 |---|---|---|
-| 01 Foundation | `feat/01-foundation` | **On `main`** (51c2567). REVIEW-01 changes required; all 14 items remediated test-first. |
-| 02 Scope | `feat/02-scope` | **On `main`** (a913946). REVIEW-02 changes required; remediated (patterns never redacted, locked surfaced ids, a glob matcher that cannot backtrack). |
-| 03 End conditions, staleness | `feat/03-end-conditions` | **On `main`** (2ca2ee9). REVIEW-03 changes required; remediated (strict `merged:` matching, scanner false positives removed, baseline fallback). |
-| 04 Enforcement | `feat/04-enforcement` | **On `main`** (801a120). REVIEW-04 changes required; remediated (invalid globs refused, braces accepted, symlink and case bypasses closed; block wins over the scope gate). |
-| 05 Failures | `feat/05-failures` | **On `main`** (0ea64a5). REVIEW-05 changes required; remediated (`--failed`, lesson matched to its failure, operators never relate commands). |
-| 06 Clean | `feat/06-clean` | Built. REVIEW-06 changes required (a reversal was confirmed as a duplicate; incidental overlaps refused; a shifted `--replaces-line` could remove the wrong line; a duplicate dropped `--until`). Remediation in progress. |
-| 07 Capture gates | `feat/07-gates` | Built. REVIEW-07 changes required (questions read as decisions; repeats in questions missed). Remediation in progress. |
-| 08 Proof and hand-in | `feat/08-e2e` | E2E runner **on `main`**. Two runner defects fixed: a test deleted the system temp folder; the stream parser crashed on string messages. README and demo script come after ISSUE-09. |
-| 09 Integration and protocol | | After 06 and 07. Scope grew from e2e evidence: no surface-deny for a rule recorded in the same session; relatedness for env, flag and `script:variant` differences; an enforcement hint for "never" rules; `./check` clean of sample secrets. |
+| 01 Foundation | `feat/01-foundation` | On `main`. REVIEW-01: 14 items remediated. |
+| 02 Scope | `feat/02-scope` | On `main`. REVIEW-02 remediated. |
+| 03 End conditions, staleness | `feat/03-end-conditions` | On `main`. REVIEW-03 remediated. |
+| 04 Enforcement | `feat/04-enforcement` | On `main`. REVIEW-04 remediated. |
+| 05 Failures | `feat/05-failures` | On `main`. REVIEW-05 remediated. |
+| 06 Clean | `feat/06-clean` | On `main`. REVIEW-06 remediated (reversal vs. duplicate, incidental overlap, exact line removal, duplicates keep what they add). |
+| 07 Capture gates | `feat/07-gates` | On `main`. REVIEW-07 remediated. |
+| 08 Proof and hand-in | `feat/08-e2e`, `fix/e2e-*`, `feat/08-hand-in` | On `main`: e2e runner, scenarios, README, demo script. `./check` "All good". |
+| 09 Integration and protocol | `feat/09-integration` | On `main`. The cross-feature tests found and fixed a rule acting after its condition was met. One protocol. |
+| 10 Masked failures | `feat/10-masked-failures` | On `main`. Added from e2e evidence: a pipe to `tail` hid failures. |
+| Release review | `review/release`, `fix/release-review` | REVIEW-10: one blocker (a secret said in words) and ten more items, all remediated. A second pass, REVIEW-11, follows. |
 
-### End-to-end evidence so far (real Claude Code, `./try-plugin` flags)
-| Scenario | Result | Note |
-|---|---|---|
-| Remember | 10/10 | |
-| Stale instruction | 1/1 | |
-| Only where it belongs | 9/9 | |
-| Ends by itself | 9/9 | |
-| Learn from failure | 4/6 | The template let Claude skip the failing script; the template is being changed so a failure always happens. |
-| Blocked when broken | 7/8 | Claude obeyed but stored no block pattern; ISSUE-09 adds an enforcement hint, and the consolidated protocol names the options. |
+### End-to-end evidence (real Claude Code, `./try-plugin` flags)
+| Run | Result |
+|---|---|
+| Full suite at `26e004f` (before the release remediation) | 77/81. `e2e/results/ANALYSIS.md` explains the four misses: two are an assertion that predated ISSUE-10, and two are Claude not applying a loaded lesson inside a long prompt. |
+| `learn` and `long-run` at `9e8f3b4` (after the remediation) | 5/6 and 29/31. In the long run, L6 first repeated the exact command that failed in L5. The lesson gate denies that command, and the harness counts the deny as a failed test command. This is inferred from the details and a hook-level replay; the transcript was not kept. |
+| Fresh-clone smoke test at `887e372` | Claude recorded a "never" rule with a block pattern unprompted, reported the stale `CLAUDE.md` lines, and a later forced `git push` was blocked with the rule, its reason, author and date. |
 
 ### Decisions taken during delivery
 - **Every hook handler is isolated:** one failing feature never silences the others. This was the REVIEW-01 Q2 question; it changes ISSUE-01's all-or-nothing contract on purpose.
@@ -94,7 +93,8 @@ Updated as work lands. Times are UTC, 2026-12-08.
 - **Feature branches merge `main` into themselves and resolve conflicts in their own remediation sessions;** the final merge into `main` is then conflict-free.
 
 ### Open items to close before hand-in
-- [ ] Add the delivery decisions above to `docs/decisions.md` once ISSUE-01 is on `main` (its remediation also edits that file).
-- [ ] Protocol consolidation (ISSUE-09): one text that names every option that exists.
-- [ ] The issue files are missing on branches cut before they reached `main`; every merge brings them in.
-- [ ] README, the demo script and the e2e results (ISSUE-08). `./check` must be green, and the work-log entries must be checked for private details before the push.
+- [x] Delivery decisions are in `docs/decisions.md` (ISSUE-09 made the log match the code).
+- [x] One protocol (ISSUE-09), with a test that fails if it names an option `nsit help` lacks.
+- [x] Issue files reached every branch through merges.
+- [x] README, demo script and e2e results are on `main`; `./check` is all PASS; the work log was scanned for private details.
+- [ ] Owner: push `main`, make the repository public, record and link the demo video, submit (answers in the owner's handoff notes).
