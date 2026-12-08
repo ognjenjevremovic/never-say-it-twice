@@ -67,3 +67,12 @@ class OneLineScopesTest(ProjectTest):
                 self.assertIn("one line", r.err)
                 self.assertFalse(self.ledger_path.exists())
                 self.assertFalse((self.root / ".claude" / "rules").exists())
+
+
+class CostlyGlobsTest(ProjectTest):
+    def test_costly_globs_exit_2_and_store_nothing(self):
+        for glob in ("src/" + "a" * 197, "src/{a,b,c,d}/{e,f,g}/**", "/".join(["**"] * 9) + "/x"):
+            with self.subTest(glob=glob):
+                r = self.nsit("remember", "Rule", "--why", "x", "--paths", glob)
+                self.assertEqual(r.code, 2, r)
+                self.assertFalse(self.ledger_path.exists())

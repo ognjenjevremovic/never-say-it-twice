@@ -33,7 +33,7 @@ def _usage(check, *args):
 
 
 def _globs_type(text: str) -> list:
-    return [_usage(patterns.check_secret_free, g) for g in _usage(globs.parse, text)]
+    return _usage(globs.parse, text)
 
 
 def _regex(text: str) -> str:

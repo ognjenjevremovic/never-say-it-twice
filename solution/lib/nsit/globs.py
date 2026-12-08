@@ -3,18 +3,24 @@
 `*` and `?` stay inside one folder, `**` crosses folders (`**/` also matches none), `{a,b}` picks one,
 a pattern without `/` matches at any depth, dot-files match like any file, and a trailing `/` means
 everything in that folder. Paths are relative to the project root.
+
+Matching works folder by folder with dynamic programming, never with a backtracking regex, so its cost
+stays proportional to glob length times path length.
 """
 from __future__ import annotations
 
 import posixpath
-import re
 from functools import lru_cache
 
-from .patterns import check_one_line
+from .patterns import check_one_line, check_secret_free
+
+MAX_LENGTH = 200
+MAX_ALTERNATIVES = 10
+MAX_GLOBSTARS = 8
 
 
-def _expand(glob: str) -> list:
-    """Expand the first brace group, recursively. Raises ValueError on unbalanced braces."""
+def _first_group(glob: str):
+    """(start, end, options) of the first top-level brace group, or None. ValueError if unbalanced."""
     depth, start = 0, None
     for i, c in enumerate(glob):
         if c == "{":
@@ -35,66 +41,112 @@ def _expand(glob: str) -> list:
                     level += (ch == "{") - (ch == "}")
                     piece += ch
                 options.append(piece)
-                head, tail = glob[:start], glob[i + 1:]
-                return [x for option in options for x in _expand(head + option + tail)]
+                return start, i, options
     if depth:
         raise ValueError(f"unbalanced '{{' in {glob!r}")
-    return [glob]
+    return None
 
 
-def _clean(path: str) -> str:
-    while path.startswith("./"):
-        path = path[2:]
-    return path
+def _count(glob: str) -> int:
+    """How many globs the braces expand to, without expanding them."""
+    group = _first_group(glob)
+    if group is None:
+        return 1
+    start, end, options = group
+    return sum(_count(option) for option in options) * _count(glob[end + 1:])
 
 
-def _translate(glob: str) -> str:
-    glob = _clean(glob)
+def _expand(glob: str) -> list:
+    group = _first_group(glob)
+    if group is None:
+        return [glob]
+    start, end, options = group
+    head, tail = glob[:start], glob[end + 1:]
+    return [x for option in options for x in _expand(head + option + tail)]
+
+
+def _segments(glob: str) -> tuple:
+    while glob.startswith("./"):
+        glob = glob[2:]
     if glob.endswith("/"):
         glob += "**"
     if "/" not in glob:
         glob = "**/" + glob
-    out, i, n = [], 0, len(glob)
-    while i < n:
-        if glob.startswith("**", i):
-            if glob.startswith("**/", i):
-                out.append("(?:.*/)?")
-                i += 3
-            else:
-                out.append(".*")
-                i += 2
-        elif glob[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif glob[i] == "?":
-            out.append("[^/]")
-            i += 1
-        else:
-            out.append(re.escape(glob[i]))
-            i += 1
-    return "".join(out)
+    parts = [p for p in glob.split("/") if p]
+    collapsed = []
+    for part in parts:
+        if not (part == "**" and collapsed and collapsed[-1] == "**"):
+            collapsed.append(part)
+    return tuple(collapsed)
 
 
 @lru_cache(maxsize=256)
-def _compiled(glob: str):
-    return re.compile("|".join(f"(?:{_translate(g)})" for g in _expand(glob)), re.S)
+def _compiled(glob: str) -> tuple:
+    return tuple(_segments(g) for g in _expand(glob))
+
+
+def _name_matches(pattern: str, name: str) -> bool:
+    """One folder or file name against `*` (any run, also `**` inside a name) and `?` (one character)."""
+    pattern = pattern.replace("**", "*")
+    n = len(name)
+    row = [True] + [False] * n  # row[j]: pattern so far matches name[:j]
+    for c in pattern:
+        if c == "*":
+            for j in range(1, n + 1):
+                row[j] = row[j] or row[j - 1]
+        else:
+            row = [False] + [row[j] and (c == "?" or c == name[j]) for j in range(n)]
+    return row[n]
+
+
+def _path_matches(segments: tuple, names: list) -> bool:
+    """`**` matches any number of names, including none; other segments match one name each."""
+    n = len(names)
+    row = [True] + [False] * n  # row[j]: segments so far match names[:j]
+    for segment in segments:
+        if segment == "**":
+            for j in range(1, n + 1):
+                row[j] = row[j] or row[j - 1]
+        else:
+            row = [False] + [row[j] and _name_matches(segment, names[j]) for j in range(n)]
+    return row[n]
 
 
 def check(glob: str) -> str:
     """Return the glob, stripped, or raise ValueError saying what is wrong with it."""
+    check_one_line(glob, "a glob")
     glob = glob.strip()
     if not glob:
         raise ValueError("a glob must not be empty")
+    if len(glob) > MAX_LENGTH:
+        raise ValueError(f"a glob may be at most {MAX_LENGTH} characters long")
+    if glob.count("**") > MAX_GLOBSTARS:
+        raise ValueError(f"a glob may hold at most {MAX_GLOBSTARS} `**`")
     if glob.startswith(("/", "~")):
         raise ValueError(f"{glob!r} is absolute; globs are relative to the project root")
+    if _count(glob) > MAX_ALTERNATIVES:
+        raise ValueError(f"{glob!r} expands to more than {MAX_ALTERNATIVES} alternatives")
     for option in _expand(glob):
         if ".." in option.split("/"):
             raise ValueError(f"{glob!r} leaves the project ('..' is not allowed)")
-    return glob
+    return check_secret_free(glob)
+
+
+def validate(globs) -> list:
+    """The one check for every glob the plugin stores. Returns them cleaned and without duplicates;
+    raises ValueError with the reason for the first bad one."""
+    found = []
+    for glob in globs:
+        glob = check(glob)
+        if glob not in found:
+            found.append(glob)
+    if not found:
+        raise ValueError("at least one glob is needed")
+    return found
 
 
 def parse(text: str) -> list:
-    """Split `glob[,glob…]` at top-level commas (not inside braces), check each, drop duplicates."""
+    """Split `glob[,glob…]` at top-level commas (not inside braces), then `validate` them."""
     check_one_line(text, "a glob")
     parts, level, piece = [], 0, ""
     for ch in text:
@@ -105,21 +157,13 @@ def parse(text: str) -> list:
         level += (ch == "{") - (ch == "}")
         piece += ch
     parts.append(piece)
-    found = []
-    for part in parts:
-        if not part.strip():
-            continue
-        glob = check(part)
-        if glob not in found:
-            found.append(glob)
-    if not found:
-        raise ValueError("at least one glob is needed")
-    return found
+    return validate([p for p in parts if p.strip()])
 
 
 def matches(path: str, globs) -> bool:
     """Does the project-relative `path` match any of `globs`? A path that leaves the root never does."""
     path = posixpath.normpath(str(path).replace("\\", "/"))
-    if path == ".." or path.startswith(("../", "/")):
+    if path in (".", "..") or path.startswith(("../", "/")):
         return False
-    return any(_compiled(g).fullmatch(path) for g in globs)
+    names = path.split("/")
+    return any(_path_matches(segments, names) for g in globs for segments in _compiled(g))

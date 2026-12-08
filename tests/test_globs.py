@@ -79,5 +79,43 @@ class GlobParseTest(unittest.TestCase):
                     globs.parse(bad)
 
 
+class GlobValidateTest(unittest.TestCase):
+    """`validate` is the one check for every stored glob (folder rules here, blocked paths in ISSUE-04)."""
+
+    def test_returns_the_cleaned_globs(self):
+        self.assertEqual(globs.validate([" src/api/** ", "*.{ts,tsx}"]), ["src/api/**", "*.{ts,tsx}"])
+
+    def test_bounds_the_cost_of_a_glob(self):
+        bad = {
+            "longer than 200 characters": "src/" + "a" * 197,
+            "more than 10 brace alternatives": "src/{a,b,c,d}/{e,f,g}/**",
+            "more than 8 `**`": "/".join(["**"] * 9) + "/x",
+        }
+        for why, glob in bad.items():
+            with self.subTest(why=why):
+                with self.assertRaises(ValueError) as caught:
+                    globs.validate([glob])
+                self.assertTrue(str(caught.exception))
+        globs.validate(["src/" + "a" * 196])
+        globs.validate(["src/{a,b,c,d,e}/{x,y}/**"])
+        globs.validate(["/".join(["**"] * 8) + "/x"])
+
+    def test_rejects_unsafe_globs_with_a_reason(self):
+        for bad in ("/etc/*", "../x/**", "src/{a", "src/a\n", "dist/assets/index-4f9a8b2c7d1e6f3a9b0c5d2e8f7a1b3c.js"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    globs.validate([bad.replace("\\n", "\n")])
+
+    def test_the_costliest_valid_glob_matches_quickly(self):
+        import time
+
+        glob = "**/a/**/a/**/a/**/a/**/a/**/a/**/a/**/b"
+        path = "a/" * 100 + "c"
+        start = time.perf_counter()
+        self.assertFalse(globs.matches(path, [glob]))
+        self.assertFalse(globs.matches("a/" * 100 + "y", ["**/**/**/**/**/**/**/**/x"]))
+        self.assertLess(time.perf_counter() - start, 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
