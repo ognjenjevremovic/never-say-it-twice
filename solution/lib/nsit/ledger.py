@@ -12,6 +12,7 @@ from .paths import Project
 VERSION = 1
 TEXT_LIMIT = 300
 WHY_LIMIT = 300
+BY_LIMIT = 80
 
 
 class LedgerError(Exception):
@@ -81,7 +82,7 @@ def new_rule(data: dict, kind: str, text: str, why: str, by: str, source: dict) 
         "kind": kind,
         "text": cap(redact(text), TEXT_LIMIT),
         "why": cap(redact(why), WHY_LIMIT),
-        "by": by,
+        "by": cap(redact(by), BY_LIMIT),
         "created": now,
         "source": source,
         "scope": {"paths": [], "commands": [], "prompts": []},
