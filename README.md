@@ -9,7 +9,7 @@ A Claude Code plugin that gives Claude a project memory. When you agree somethin
 | Remember what was agreed, and why | Claude records a decision as soon as it is said. Each rule keeps its text, the reason (or "reason not given", never an invented one), who (default: `git config user.name`), the date, the source and an optional quote. It comes back in every later session because Claude Code loads the rule file at start. | `nsit remember`, `.claude/rules/never-say-it-twice.md` |
 | Know when a rule stops applying | `--until` ends a rule on a condition the plugin can check: `merged:<branch>`, `tag:<glob>`, `version:>=x.y.z`, `date:`, `exists:`, `gone:`, `commit:<text>`. Conditions are checked at session start, before every prompt, and again just before a rule blocks or is shown. A deterministic scanner reports instruction lines that went stale: missing paths, removed package scripts and `make` targets, npm commands in a pnpm/yarn/bun project, folder rules whose folder is gone, near-duplicate lines. | `--until`, `nsit check` |
 | Apply a rule only where it belongs | `--paths` renders the rule into a folder file with `paths:` frontmatter, which Claude Code itself loads only when it works in that folder. `--when-command` and `--when-prompt` rules are shown by hooks before a matching command or next to a matching prompt. The first matching command in a session, or the first write into a scoped folder whose file has not loaded, is denied once with the rule, so Claude retries knowing it; a prompt rule arrives as context. | `--paths`, `--when-command`, `--when-prompt`, `.claude/rules/never-say-it-twice/<scope>.md` |
-| Learn from what went wrong | The plugin notes a failed command, including one whose exit status a pipe to `tail` or `head` hides. When a related command then works, it asks Claude to record the lesson. A command a lesson says fails is stopped once per session with the lesson, and a command that failed in two sessions with no lesson is reported at session start. | `nsit learn` |
+| Learn from what went wrong | The plugin notes a failed command, including one whose exit status a pipe to `tail` or `head` hides. When a related command then works, it asks Claude to record the lesson. A command a lesson says fails, or a related one that does not yet carry the fix (`TZ=UTC`, `test:ci`), is stopped once per session with the lesson, and a command that failed in two sessions with no lesson is reported at session start. | `nsit learn` |
 | Keep the instructions clean | A rule with the same words and the same direction confirms the existing one instead of adding a copy. A related rule is refused until Claude says `--replaces <id>`, `--replaces-line <file>:<line>` (removes an outdated hand-written line from `CLAUDE.md` and keeps it in the rule's history), or `--force-new`. Above 30 always-on rules, session start asks for a merge. | `--replaces`, `--replaces-line` |
 | Stop a rule being broken again | `--block-command` and `--block-paths` block matching Bash commands and writes from the start. `--detect-command` reminds on the first break and blocks from the second, across sessions. Every block names the rule, why, who and when, and how to update or retire it. | `--block-command`, `--block-paths`, `--detect-command` |
 
@@ -42,7 +42,7 @@ Requirements:
 
 ## What it writes, and where
 
-Everything is inside the project. Nothing goes to your home folder or the plugin folder.
+Everything is inside the project. Nothing goes to your home folder or the plugin folder: started in the home folder itself, the plugin keeps the ledger but writes no rule file into `~/.claude/rules/`, and says so at session start.
 
 | Path | What is in it | Commit it? |
 |---|---|---|
@@ -74,7 +74,7 @@ Options for `remember` and `learn` (`update` takes the scope, end and enforcemen
 | Option | Effect |
 |---|---|
 | `--why REASON` | The reason given, or `'reason not given'` (required) |
-| `--by WHO`, `--quote WORDS` | Who said it (default: git `user.name`); their own words |
+| `--by WHO`, `--quote WORDS` | Who said it (default: git `user.name`; for `learn`, `Claude`, or `Claude (learned from a failed command)` when the lesson explains a failure); their own words |
 | `--until CONDITION` | `merged:<branch>`, `tag:<glob>`, `version:>=x.y.z`, `date:YYYY-MM-DD`, `exists:<path>`, `gone:<path>`, `commit:<text>`; anything else stays as text and is retired by hand |
 | `--paths GLOBS` | Only in these folders, e.g. `'src/api/**'` |
 | `--when-command REGEX`, `--when-prompt WORDS` | Shown before a matching Bash command, or next to a prompt with these words |
@@ -93,10 +93,10 @@ If the new rule outdates a line, run again with --replaces-line <file>:<line> (t
 
 ## How it decides
 
-- **Claude decides what is worth keeping; code keeps it.** At session start the plugin tells Claude, in under 1,800 characters, when to record and how to call `nsit`. A nudge goes next to a prompt that reads like a decision. A Stop hook asks once per turn when a decision or a fail-then-fix was left unrecorded.
+- **Claude decides what is worth keeping; code keeps it.** At session start the plugin tells Claude, in under 1,800 characters, when to record and how to call `nsit`. A nudge goes next to a prompt that reads like a decision. A Stop hook asks once per turn when a decision said outright ("from now on", "we decided", "never run …") or a fail-then-fix was left unrecorded.
 - **The plugin approves only its own exact command.** Its `PreToolUse` hook approves a bare `nsit` call with no pipes, chaining, redirection, `$` or back-ticks outside single quotes. It rewrites the call to run the plugin's own `bin/nsit` by absolute path, with the session id. Anything else, including a request to disable the sandbox, goes through the normal permission flow.
 - **No network and no model calls.** The plugin makes no network requests and calls no model; the manifest declares no network hosts. The only program it starts is `git`. Everything it decides is plain code: string matching, regexes, globs, git queries.
-- **Secrets.** Every string the plugin writes (ledger, rule files, session state, error log) passes one redaction function first, redacting before capping so a secret is never cut in half and half kept. Keys, tokens, bearer headers, URLs with passwords and private-key blocks become `[redacted]`. Scope and block patterns are never rewritten: one that redaction would change is refused. `.env` files are never read.
+- **Secrets.** Every string the plugin writes (ledger, rule files, session state, error log) passes one redaction function first, redacting before capping so a secret is never cut in half and half kept. Keys, tokens, bearer headers, URLs with passwords, private-key blocks and a value said after a secret word ("the password is …") become `[redacted]`. Scope and block patterns and `--when-prompt` words are never rewritten: one that redaction would change is refused. `.env` files are never read.
 - **A hook never breaks your session.** Each feature runs on its own; an error goes to `state/errors.log` and that feature's contribution is skipped.
 
 ## Sharing with a team
@@ -110,6 +110,7 @@ Commit `memory.json` and the files under `.claude/rules/`. A teammate without th
 - A block pattern Claude writes can over-block. Every block says how to update or retire the rule.
 - When a block and a scoped-rule reminder hit the same call, only the block is shown, and the scoped rule counts as shown.
 - End conditions that no form fits stay as text and must be retired by hand.
+- A squash merge does not end a `merged:<branch>` rule: it leaves neither the branch's commits nor a merge subject. Retire the rule by hand, or use `commit:<text>`.
 - Rules are recorded only when Claude records them. The nudge and the Stop gate make that likely, not certain.
 - The ledger is one JSON file: two branches that both record rules both change it, and git may ask you to merge it.
 

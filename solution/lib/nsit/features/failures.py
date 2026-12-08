@@ -22,7 +22,7 @@ from ..cli import UsageError
 from ..redact import redact
 from ..registry import command, on
 from . import expiry, remember
-from ..related import is_plugin_call, normalise, related, shared_words
+from ..related import follows_fix, is_plugin_call, normalise, related, shared_words
 
 COMMAND_LIMIT = 200
 SIGNATURE_LIMIT = 160
@@ -84,6 +84,22 @@ def bash_command(ctx) -> str | None:
     return command
 
 
+def _lesson_before(project, command: str, shown: list) -> tuple:
+    """`(rule, same)`: the newest active lesson from a failure that this command repeats (`same`) or is
+    related to without following its fix, and not yet shown this session; `(None, False)` when none."""
+    wanted = command_key(command)
+    for rule in reversed(ledger.active(ledger.load(project))):
+        source = rule.get("source") or {}
+        if rule.get("kind") != "lesson" or source.get("type") != "failure" or rule.get("id") in shown:
+            continue
+        if key_of(source, "command_key") == wanted:
+            return rule, True
+        failed, fixed = source.get("command") or "", source.get("fixed")
+        if related(failed, command) and not (fixed and follows_fix(failed, fixed, command)):
+            return rule, False
+    return None, False
+
+
 def lesson_for(project, command: str) -> dict | None:
     """The newest active lesson learned from this very command."""
     wanted = command_key(command)
@@ -96,21 +112,26 @@ def lesson_for(project, command: str) -> dict | None:
 
 
 def stop_repeat(ctx):
-    """Deny a command a lesson says fails, once per session, so the lesson arrives before the action."""
+    """Deny a command a lesson says fails, or a related one that does not follow the lesson yet, once per
+    lesson and session, so the lesson arrives before the action."""
     command = bash_command(ctx)
     if command is None or not ctx.session_id:
         return None
-    rule = lesson_for(ctx.project, command)
-    if rule is None or rule.get("id") in (state.load(ctx.project, ctx.session_id).get("lessons_shown") or []):
+    shown = state.load(ctx.project, ctx.session_id).get("lessons_shown") or []
+    rule, same = _lesson_before(ctx.project, command, shown)
+    if rule is None:
         return None
     live, ended = expiry.unended(ctx.project, [rule])
     if not live:
         return {"context": "\n".join(ended)}
     state.update(ctx.project, ctx.session_id, lambda data: data.update(
         lessons_shown=(data.get("lessons_shown") or []) + [rule.get("id")]))
-    error = (rule.get("source") or {}).get("error") or "no error kept"
+    source = rule.get("source") or {}
+    error = source.get("error") or "no error kept"
+    before = f"This command failed here before ({error})." if same else (
+        f"A related command failed here before (`{source.get('command')}`: {error}).")
     return {"permission": "deny", "reason": (
-        f"This command failed here before ({error}). Lesson {rule.get('id')}: "
+        f"{before} Lesson {rule.get('id')}: "
         f"{render.sentence(rule.get('text'))} Why: {render.sentence(rule.get('why'))} "
         "Run it again unchanged if you are sure it applies now.")}
 
@@ -211,7 +232,8 @@ def repeated_failures(ctx):
         for f in shown)}
 
 
-LEARNED_BY = "Claude (learned from a failed command)"
+LEARNED_BY = "Claude"
+LEARNED_FROM_FAILURE_BY = "Claude (learned from a failed command)"
 
 
 def configure_learn(parser) -> None:
@@ -220,7 +242,8 @@ def configure_learn(parser) -> None:
                         help="what failed, and how it failed")
     parser.add_argument("--failed", metavar="COMMAND",
                         help="the command that failed, as it ran (default: the one the lesson's words name)")
-    remember.add_rule_arguments(parser)
+    remember.add_rule_arguments(parser, by_help=(
+        f"who learned it (default: {LEARNED_BY}; {LEARNED_FROM_FAILURE_BY!r} when it explains a failed command)"))
 
 
 def _candidates(data: dict) -> tuple:
@@ -229,7 +252,8 @@ def _candidates(data: dict) -> tuple:
     pending = [{"command": f.get("command") or "", "key": key_of(f), "signature": f.get("signature") or ""}
                for f in data.get("pending_failures") or []]
     pending += [{"command": l.get("failed") or "", "key": key_of(l, "key", "failed"),
-                 "signature": l.get("signature") or ""} for l in data.get("pending_lessons") or []]
+                 "signature": l.get("signature") or "", "fixed": l.get("fixed")}
+                for l in data.get("pending_lessons") or []]
     notified = [{"command": f.get("command") or "", "key": key_of(f), "signature": f.get("signature") or ""}
                 for f in data.get("notified_failures") or []]
 
@@ -257,7 +281,8 @@ def _named_failure(project, failed: str, candidates: list) -> dict:
     known = candidates + sorted(ledger.load(project).get("failures") or [], key=lambda f: f.get("last") or "")
     for item in reversed(known):
         if key_of(item) == wanted:
-            return {"command": item.get("command"), "key": wanted, "signature": item.get("signature") or ""}
+            return {"command": item.get("command"), "key": wanted, "signature": item.get("signature") or "",
+                    "fixed": item.get("fixed")}
     raise UsageError(f"nsit learn: --failed {clip(failed, COMMAND_LIMIT)!r} matches no failed command kept here; name it as it ran "
                      "(as the session-start notice shows it), or leave --failed out to keep a chat lesson")
 
@@ -284,12 +309,14 @@ def run_learn(args, project) -> int:
     if failure is not None:
         source = {"type": "failure", "session": sid, "command": failure["command"],
                   "command_key": failure["key"], "error": failure["signature"]}
+        if failure.get("fixed"):
+            source["fixed"] = failure["fixed"]
     else:
         source = {"type": "chat", "session": sid}
     if (args.quote or "").strip():
         source["quote"] = args.quote.strip()
     if not (args.by or "").strip():
-        args.by = LEARNED_BY
+        args.by = LEARNED_FROM_FAILURE_BY if failure is not None else LEARNED_BY
     code = remember.keep(project, "lesson", args, source)
     if code == 0 and sid:
         learned = failure["key"] if failure else None

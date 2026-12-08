@@ -86,6 +86,53 @@ TABLE = [
     ("Never edit config.yaml, right?", D),
     ("We decided on tabs, didn't we?", D),
     ("Should we always use tabs, right?", NONE),
+    # ordinary task prompts (REVIEW-10 I2): `until`, `instead of` and `for now` in a task sentence say nothing
+    ("Fix the login bug; it always fails on Safari.", D),
+    ("Run the tests until they pass.", NONE),
+    ("Refactor total.mjs for now, we can clean up later.", NONE),
+    ("Use map instead of a for loop here.", NONE),
+    ("Write a test that the API never returns 500 on bad input.", D),
+    ("Please keep going until the tests are green.", NONE),
+]
+
+# Strong phrases arm the Stop gate; every other decision signal only gets the nudge.
+STRONG = [
+    ("From now on use pnpm.", True),
+    ("going forward, tests live next to the code", True),
+    ("From here on we squash nothing", True),
+    ("We decided to drop Python 3.8", True),
+    ("we agreed on tabs", True),
+    ("Let's agree: one commit per slice", True),
+    ("The rule is: no network calls in tests", True),
+    ("Remember that the API is versioned", True),
+    ("remember to update the changelog", True),
+    ("Don't ever push to main", True),
+    ("Do not ever edit the lockfile by hand", True),
+    ("Stop using console.log for debugging", True),
+    ("stop doing that", True),
+    ("stop running the e2e suite locally", True),
+    ("No more default exports", True),
+    ("Always run the linter before committing", True),
+    ("Never touch the generated folder", True),
+    ("Please never commit to main.", True),
+    ("We always squash merge.", True),
+    ("you never run migrations by hand", True),
+    ("In tests, never mock the database.", True),
+    ("Fix the login bug; it always fails on Safari.", False),
+    ("Run the tests until they pass.", False),
+    ("Refactor total.mjs for now, we can clean up later.", False),
+    ("Use map instead of a for loop here.", False),
+    ("Write a test that the API never returns 500 on bad input.", False),
+    ("Please keep going until the tests are green.", False),
+    ("We use pnpm here", False),
+    ("Use vitest instead of jest", False),
+    ("Keep the feature flag until the release ships", False),
+    ("For now, skip the flaky test", False),
+    ("Make sure to run migrations first", False),
+    ("Never mind, it works.", False),
+    ("Should we always use pnpm?", False),
+    ("Again: never edit the lockfile", True),
+    ("Run it again", False),
 ]
 
 
@@ -94,10 +141,16 @@ class SignalsTableTest(unittest.TestCase):
         self.assertGreaterEqual(len(TABLE), 20)
         for prompt, (decision, repeat) in TABLE:
             with self.subTest(prompt=prompt):
-                self.assertEqual(signals.read(prompt), {"decision": decision, "repeat": repeat})
+                found = signals.read(prompt)
+                self.assertEqual((found["decision"], found["repeat"]), (decision, repeat))
+
+    def test_strong_table(self):
+        for prompt, strong in STRONG:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(signals.read(prompt)["strong"], strong)
 
     def test_non_text_reads_as_nothing(self):
-        self.assertEqual(signals.read(None), {"decision": False, "repeat": False})
+        self.assertEqual(signals.read(None), {"decision": False, "repeat": False, "strong": False})
 
 
 if __name__ == "__main__":

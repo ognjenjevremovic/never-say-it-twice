@@ -93,6 +93,17 @@ class PromptSignalTest(GateTest):
         self.assertNotIn("signal", self.session())
 
 
+class ReadOnlyProjectTest(GateTest):
+    def test_the_nudge_is_given_when_the_state_cannot_be_saved(self):
+        import os
+        import stat
+        os.chmod(self.root, stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP)
+        self.addCleanup(os.chmod, self.root, stat.S_IRWXU)
+        r = self.prompt("from now on always use pnpm")
+        self.assertIn(DECISION_NUDGE, self.context(r))
+        self.assertFalse((self.root / ".claude").exists())
+
+
 class DecisionStopTest(GateTest):
     def test_stop_after_an_unrecorded_decision_blocks_once_with_the_excerpt(self):
         self.prompt("From now on use pnpm, the lockfile is pnpm's. " + "y" * 200)
@@ -121,7 +132,7 @@ class DecisionStopTest(GateTest):
     def test_a_recording_in_an_earlier_turn_does_not_count(self):
         self.prompt("From now on use pnpm")
         self.ran(self.approved("nsit remember 'Use pnpm' --why 'reason not given'"))
-        self.prompt("And we use vitest")
+        self.prompt("And from now on we use vitest")
         self.assertEqual(self.stop().json()["decision"], "block")
 
     def test_a_question_naming_a_file_gets_no_nudge_and_no_gate(self):
@@ -131,6 +142,28 @@ class DecisionStopTest(GateTest):
     def test_an_exasperated_question_gets_the_repeat_line_but_no_gate(self):
         self.assertIn(REPEAT_NUDGE, self.context(self.prompt("Why are you still using npm?")))
         self.assertEqual(self.stop().out, "")
+
+    def test_only_strong_phrases_and_repeated_corrections_arm_the_gate(self):
+        table = [
+            # prompt, nudged, gate armed
+            ("Fix the login bug; it always fails on Safari.", True, False),
+            ("Run the tests until they pass.", False, False),
+            ("Refactor total.mjs for now, we can clean up later.", False, False),
+            ("Use map instead of a for loop here.", False, False),
+            ("Write a test that the API never returns 500 on bad input.", True, False),
+            ("Please keep going until the tests are green.", False, False),
+            ("We use pnpm here", True, False),
+            ("Use vitest instead of jest", True, False),
+            ("Never run git push from this repo.", True, True),
+            ("We decided to drop Python 3.8", True, True),
+            ("I told you: we use pnpm here", True, True),
+            ("Run it again", True, False),  # the repeat nudge, but no gate
+        ]
+        for n, (text, nudged, armed) in enumerate(table):
+            with self.subTest(text):
+                r = self.prompt(text, sid=f"s{n}")
+                self.assertEqual(DECISION_NUDGE in self.context(r), nudged)
+                self.assertEqual(bool(self.stop(sid=f"s{n}").out.strip()), armed)
 
     def test_stop_after_a_plain_prompt_answers_nothing(self):
         self.prompt("From now on use pnpm")

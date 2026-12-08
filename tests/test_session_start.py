@@ -117,3 +117,28 @@ class SessionStartTest(ProjectTest):
         self.assertEqual(r.code, 0)
         self.assertIn("nsit remember", r.json()["hookSpecificOutput"]["additionalContext"])
         self.assertIn("hook session-start feature protocol", (self.state_dir / "errors.log").read_text())
+
+
+class HomeFolderProjectTest(ProjectTest):
+    """Started in the home folder, rules would land in `~/.claude/rules/` and load in every project."""
+
+    NOTICE = ("never-say-it-twice: not writing rules into your home folder; start Claude Code in a "
+              "project folder")
+
+    def test_nothing_is_rendered_into_the_home_rules_folder_and_session_start_says_so(self):
+        home = {"HOME": str(self.root)}
+        r = self.hook("session-start", {"hook_event_name": "SessionStart", "source": "startup"}, env=home)
+        context = r.json()["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(context.count(self.NOTICE), 1)
+        r = self.nsit("remember", "Use pnpm", "--why", "npm broke the lockfile", env=home)
+        self.assertEqual(r.code, 0, r)
+        self.assertIn("Kept r1 in .claude/never-say-it-twice/memory.json", r.out)
+        r = self.nsit("remember", "Keep handlers thin", "--why", "x", "--paths", "src/api/**", env=home)
+        self.assertEqual(r.code, 0, r)
+        self.assertFalse((self.root / ".claude" / "rules").exists())
+        self.assertEqual(len(self.ledger()["rules"]), 2)
+
+    def test_an_ordinary_project_gets_no_notice(self):
+        r = self.hook("session-start", {"hook_event_name": "SessionStart", "source": "startup"},
+                      env={"HOME": str(self.tmp)})
+        self.assertNotIn(self.NOTICE, r.out)

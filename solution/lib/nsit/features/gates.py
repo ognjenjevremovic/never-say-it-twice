@@ -1,8 +1,10 @@
 """Capture gates: a nudge next to a prompt that reads like a decision, and a Stop gate once per turn.
 
 Session state this feature keeps (`nsit.state`):
-- `signal`: `{turn, decision, repeat, excerpt}` for the current prompt when it gave a signal; `excerpt`
-  is the redacted prompt, at most 120 characters. A prompt with no signal removes it.
+- `signal`: `{turn, decision, repeat, strong, armed, excerpt}` for the current prompt when it gave a
+  signal; `armed` (a strong phrase, or a repeated correction that is also a decision) is what the Stop
+  gate asks about; `excerpt` is the redacted prompt, at most 120 characters. A prompt with no signal
+  removes it.
 - `learned_turn`: the last turn in which `nsit learn` succeeded. (`recorded_turn`, from the session
   feature, counts every recording subcommand; the lesson gate wants `learn` only.)
 - `asked_lessons`: `[key]` of the pending lessons the Stop gate already asked about. They stay in the
@@ -12,7 +14,7 @@ from __future__ import annotations
 
 import shlex
 
-from .. import guard, ledger, patterns, signals, state
+from .. import guard, ledger, patterns, persist, signals, state
 from ..registry import on
 from . import failures
 
@@ -36,11 +38,15 @@ def read_prompt(ctx):
     def change(data):
         if found["decision"] or found["repeat"]:
             data["signal"] = {"turn": int(data.get("turn") or 0), **found,
+                              "armed": found["strong"] or (found["repeat"] and found["decision"]),
                               "excerpt": ledger.cap(state.excerpt(prompt), EXCERPT_LIMIT)}
         else:
             data.pop("signal", None)
 
-    state.update(ctx.project, ctx.session_id, change)
+    try:
+        state.update(ctx.project, ctx.session_id, change)
+    except OSError as exc:  # a read-only project still gets the nudge; only the Stop gate needs the state
+        persist.log_error(ctx.project, "hook user-prompt-submit feature gates", exc)
     if found["repeat"]:
         return {"context": f"{DECISION_NUDGE}\n{REPEAT_NUDGE}"}
     if found["decision"]:
@@ -51,7 +57,7 @@ def read_prompt(ctx):
 def _decision_reason(data: dict) -> str | None:
     signal = data.get("signal") or {}
     turn = int(data.get("turn") or 0)
-    if not signal.get("decision") or signal.get("turn") != turn or data.get("recorded_turn") == turn:
+    if not signal.get("armed") or signal.get("turn") != turn or data.get("recorded_turn") == turn:
         return None
     return (f"This turn's message looked like a decision or correction (\"{signal.get('excerpt') or ''}\") "
             "and nothing was recorded. Record it with nsit remember, or say in one line why there is "

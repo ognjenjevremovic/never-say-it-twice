@@ -20,8 +20,13 @@ _OPERATOR_CHARS = set(";&|<>()")
 _FALLBACK_TOKENS = re.compile(r"[;&|<>()]+|[^\s;&|<>()]+")
 
 
+# shlex is quadratic on a long word: only the start of a very long command is read.
+TOKENS_LIMIT = 20_000
+
+
 def _tokens(command: str) -> list:
     """Words and shell operators (`&&`, `|`, `2>&1` as `2`, `>&`, `1`), quotes removed."""
+    command = command[:TOKENS_LIMIT]
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
@@ -34,9 +39,9 @@ def _is_operator(token: str) -> bool:
     return bool(token) and set(token) <= _OPERATOR_CHARS
 
 
-def simple_commands(command: str) -> list:
+def simple_commands(command: str, keep_assignments: bool = False) -> list:
     """The simple commands of a command line, split on `&&`, `||`, `;`, `|` and `&`, each without its
-    redirections (`> out.log`, `2>&1`, `<<EOF`) and leading environment assignments."""
+    redirections (`> out.log`, `2>&1`, `<<EOF`) and, unless asked, leading environment assignments."""
     commands, words = [], []
     tokens = _tokens(str(command))
     i = 0
@@ -48,12 +53,12 @@ def simple_commands(command: str) -> list:
             i += 2  # the redirection and its target
             continue
         if _is_operator(token):
-            commands.append(_program(words))
+            commands.append(words if keep_assignments else _program(words))
             words = []
         else:
             words.append(token)
         i += 1
-    commands.append(_program(words))
+    commands.append(words if keep_assignments else _program(words))
     return [c for c in commands if c]
 
 
@@ -149,3 +154,23 @@ def related(failed: str, worked: str) -> bool:
         main = _main_command(failed)
         return bool(main) and main == _main_command(worked)
     return bool(_with_script_names(failed_tokens) & _with_script_names(worked_tokens))
+
+
+_FILLER = frozenset({"run", "exec", "dlx", "-m", "--"})
+
+
+def _main_with_assignments(command: str) -> list:
+    return next((words for words in simple_commands(command, keep_assignments=True)
+                 if _is_project_command(_program(words))), [])
+
+
+def follows_fix(failed: str, fixed: str, command: str) -> bool:
+    """Does `command` already do what `fixed` changed about `failed`? It carries every word the fix's main
+    command added (`TZ=UTC`, `test:ci`; filler like `run` aside), or, when the fix added none, contains
+    the whole fix."""
+    before = set(_tokens(str(failed)))
+    added = [w for w in _main_with_assignments(str(fixed)) if w not in before and w not in _FILLER]
+    if added:
+        words = set(_tokens(str(command)))
+        return all(w in words for w in added)
+    return bool(normalise(fixed)) and normalise(fixed) in normalise(command)

@@ -1,7 +1,7 @@
 """ISSUE-10: a Bash call that exits 0 only because a pipe or `|| true` hid the failure is still a failure."""
 from __future__ import annotations
 
-from tests.support import NSIT
+from tests.support import NSIT, ProjectTest
 from tests.test_failures import TOKEN, FailureTest
 
 TAP_FAIL = "TAP version 13\nok 1 - adds\nnot ok 2 - subtracts\n1..2\n# tests 2\n# pass 1\n# fail 1\n"
@@ -133,3 +133,22 @@ class FailThenFixTest(MaskedFailureTest):
         self.assertEqual(rule["source"]["type"], "failure")
         self.assertEqual((rule["source"]["command"], rule["source"]["error"]), ("npm test 2>&1 | tail -30", "# fail 1"))
         self.assertEqual(self.session()["pending_lessons"], [])
+
+
+class LongCommandSpeedTest(ProjectTest):
+    """A Bash command of one 500,000-character word is handled well inside the 10 s hook timeout."""
+
+    def test_every_bash_hook_handles_a_very_long_word_quickly(self):
+        import time
+        command = "echo " + "x" * 500_000
+        events = {
+            "pre-tool-use": {},
+            "post-tool-use": {"tool_response": {"stdout": "", "stderr": ""}},
+            "post-tool-use-failure": {"error": "Exit code 1\nboom"},
+        }
+        for event, extra in events.items():
+            with self.subTest(event):
+                start = time.monotonic()
+                r = self.hook(event, {"tool_name": "Bash", "tool_input": {"command": command}, **extra})
+                self.assertEqual(r.code, 0, r)
+                self.assertLess(time.monotonic() - start, 2.0)

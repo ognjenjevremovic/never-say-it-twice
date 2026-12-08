@@ -7,13 +7,14 @@ MARK = "[redacted]"
 
 # Matched from the keyword on, with a bounded suffix, so the scan stays linear and a long prefix
 # (`SOME_SERVICE_..._PASSWORD`) is simply left in place.
-_SECRET_KEY = (
-    r"(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|"
-    r"client[_-]?secret)[\w.-]{0,80}?|(?<![\w.-])auth(?:orization)?"
+_SECRET_WORD = (
+    r"(?:password|passwd|pwd|passphrase|secret|token|api[ _-]?key|apikey|access[ _-]?key|private[ _-]?key|"
+    r"client[ _-]?secret)[\w.-]{0,80}?"
 )
+_SECRET_KEY = _SECRET_WORD + r"|(?<![\w.-])auth(?:orization)?"
 
-_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END [A-Z ]{0,40}PRIVATE KEY-----")
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
 
 
 def _redact_private_keys(text: str) -> str:
@@ -35,7 +36,7 @@ def _redact_private_keys(text: str) -> str:
 _PATTERNS = [
     (re.compile(r"(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,30}://)[^/\s:@]{0,200}:\S{0,200}@(?=[^\s@]{0,200}(?:[/\s]|$))"),
      r"\1" + MARK + "@"),
-    (re.compile(r"\b([Bb]earer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 " + MARK),
+    (re.compile(r"([Bb]earer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 " + MARK),
     (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"), MARK),
     (re.compile(
         r"sk-(?:ant-)?[A-Za-z0-9_-]{20,}|(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}"
@@ -43,14 +44,18 @@ _PATTERNS = [
     ), MARK),
 ]
 
-# `key: value` / `key=value` where the key names a secret. A value never starts at a quote or
-# whitespace: a quoted value starts after its opening quote and runs to the matching quote or line end.
-_KEY_VALUE = re.compile(
-    r"(?i)(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)(?!\[redacted\])"
+# A value never starts at a quote or whitespace: a quoted value starts after its opening quote and runs
+# to the matching quote or line end.
+_VALUE = (
+    r"(?!\[redacted\])"
     r"(?:(\")[^\S\n]*[^\s\"][^\"\n]*"
     r"|(')[^\S\n]*[^\s'][^'\n]*"
     r"|(?:(?:basic|bearer|token)[^\S\n]+)?[^\s\"',;][^\s,;]*)"
 )
+# `key: value` / `key=value` where the key names a secret.
+_KEY_VALUE = re.compile(r"(?i)(" + _SECRET_KEY + r")([\"']?[^\S\n]*[:=][^\S\n]*)" + _VALUE)
+# The same said in words: "the password is …", "the tokens were …".
+_SAID_VALUE = re.compile(r"(?i)(" + _SECRET_WORD + r")([^\S\n]+(?:is|are|was|were)[^\S\n]+)" + _VALUE)
 
 
 def _redact_value(m) -> str:
@@ -106,6 +111,29 @@ def _redact_random(match) -> str:
     return "/".join(MARK if _random_segment(s) else s for s in segments)
 
 
+_SCHEME_CHAR = re.compile(r"[a-zA-Z0-9+.-]")
+_USERINFO = re.compile(r"[^/\s:@]+:[^/\s@]+@")
+
+
+def _redact_url_credentials(text: str) -> str:
+    """Any URL user and password (`scheme://` then `user:pass@`) the patterns above left, however long. From each
+    `://`, so the scan stays linear: a superset of what ./check matches."""
+    out, pos = [], 0
+    for sep in re.finditer(r"://", text):
+        start = sep.start()
+        i = start
+        while i > 0 and _SCHEME_CHAR.match(text[i - 1]):
+            i -= 1
+        if not re.search(r"[a-zA-Z]", text[i:start]) or sep.end() < pos:
+            continue
+        info = _USERINFO.match(text, sep.end())
+        if info:
+            out.append(text[pos:sep.end()] + MARK + "@")
+            pos = info.end()
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def redact(text: str) -> str:
     """Replace anything that looks like a secret with `[redacted]`."""
     if not text:
@@ -114,4 +142,6 @@ def redact(text: str) -> str:
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     text = _KEY_VALUE.sub(_redact_value, text)
-    return _CANDIDATE.sub(_redact_random, text)
+    text = _SAID_VALUE.sub(_redact_value, text)
+    text = _CANDIDATE.sub(_redact_random, text)
+    return _redact_url_credentials(text)

@@ -27,6 +27,14 @@ class Project:
     def rule_file(self) -> Path:
         return self.root / RULE_FILE
 
+    @property
+    def is_home(self) -> bool:
+        """The home folder: its `.claude/rules/` is the user's own and loads in every project."""
+        try:
+            return self.root.resolve() == Path.home().resolve()
+        except (OSError, RuntimeError):
+            return False
+
     def rel(self, path: Path) -> str:
         try:
             return str(Path(path).relative_to(self.root))

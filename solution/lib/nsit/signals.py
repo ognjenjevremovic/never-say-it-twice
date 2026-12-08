@@ -9,14 +9,45 @@ _DECISION = re.compile(
     r"|always|never|don't ever|do not ever"
     r"|we decided|we agreed|let's agree|we use|we don't use"
     r"|remember (?:that|to)"
-    r"|instead of|rather than"
+    r"|rather than"
     r"|stop (?:using|doing|running)|no more"
-    r"|until|for now"
     r"|leave\b[^.!?\n]{1,60}?\balone"
     r"|make sure (?:to|you always)"
     r"|the rule is"
     r"|prefer\b[^.!?\n]{1,60}?\bover"
     r")\b",
+    re.IGNORECASE,
+)
+# Decision words only outside a task sentence: "Keep the flag until the release ships" is a decision,
+# "Run the tests until they pass" is the task.
+_WEAK = re.compile(r"\b(?:until|instead of|for now)\b", re.IGNORECASE)
+_TASK = re.compile(
+    r"\b(?:keep going|keep at it|carry on|keep trying|continue|retry|later|here|in this)\b"
+    r"|\bthis (?:function|file|loop|method|component|module|class|test|line|block|case|one)\b"
+    r"|\buntil (?:they|it|everything|all|the \w+|tests?|ci)\b[^.!?\n]{0,40}?"
+    r"\b(?:pass(?:es)?|green|works?|succeeds?|done|finish(?:es)?|compiles?|builds?|fixed|clean)\b"
+    r"|\b[\w-]+\.(?:m?js|cjs|tsx?|jsx|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|cs|php|sh|css|scss|html|sql)\b",
+    re.IGNORECASE,
+)
+_SUBJECT = re.compile(r"^\W*(?:we|i|you|our|the team|everyone|nobody)\b", re.IGNORECASE)
+
+# Phrases that arm the Stop gate: a rule said outright, not a word that tasks use too.
+_STRONG = re.compile(
+    r"\b(?:"
+    r"from now on|going forward|from here on"
+    r"|we decided|we agreed|let's agree|the rule is|remember (?:that|to)"
+    r"|don't ever|do not ever|stop (?:using|doing|running)|no more"
+    r")\b",
+    re.IGNORECASE,
+)
+_NOT_A_VERB = (
+    r"the|a|an|this|that|these|those|it|its|my|our|your|their|so|too|very|been|was|is|are|were|be|mind"
+    r"|ever|again|in|on|at|for|with|of|to|when|if|and|or|but|not|happens|fails|works|returns|seems|gets|has|had"
+)
+# `always`/`never` and then a verb, where an order starts: a sentence or clause start, or after we/you.
+_ORDER = re.compile(
+    r"(?:^|[,:;]|\b(?:we|you)(?:\s+(?:should|must))?)\s*(?:please\s+)?(?:always|never)\s+"
+    r"(?!(?:" + _NOT_A_VERB + r")\b)[a-z]+",
     re.IGNORECASE,
 )
 
@@ -64,11 +95,24 @@ def _statement(sentence: str) -> str | None:
     return sentence
 
 
+def _task(sentence: str) -> bool:
+    return not _SUBJECT.match(sentence) and bool(_TASK.search(sentence))
+
+
+def _decides(sentence: str) -> bool:
+    return bool(_DECISION.search(sentence)) or (bool(_WEAK.search(sentence)) and not _task(sentence))
+
+
+def _strong(sentence: str) -> bool:
+    return bool(_STRONG.search(sentence)) or bool(_ORDER.search(sentence.strip(" \t\"'(")))
+
+
 def read(prompt) -> dict:
-    """`{decision, repeat}` for a prompt. Slash commands and code say neither; questions are never
-    decisions, but a repeated correction is often asked as one."""
+    """`{decision, repeat, strong}` for a prompt. Slash commands and code say none; questions are never
+    decisions, but a repeated correction is often asked as one. `strong` is a decision said outright."""
     if not isinstance(prompt, str) or prompt.lstrip().startswith("/"):
-        return {"decision": False, "repeat": False}
+        return {"decision": False, "repeat": False, "strong": False}
     text = _code_free(prompt)
-    statements = "\n".join(s for s in map(_statement, _SENTENCE.findall(text)) if s)
-    return {"decision": bool(_DECISION.search(statements)), "repeat": bool(_REPEAT.search(text))}
+    statements = [s for s in map(_statement, _SENTENCE.findall(text)) if s]
+    return {"decision": any(map(_decides, statements)), "repeat": bool(_REPEAT.search(text)),
+            "strong": any(map(_strong, statements))}

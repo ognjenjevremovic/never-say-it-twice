@@ -77,7 +77,9 @@ def with_context(command: str, session_id: str | None, root: str) -> str:
 def rewritten_subcommand(command) -> str | None:
     """The subcommand of a command this guard rewrote (session id, project root, the plugin's own
     binary, a known subcommand, nothing chained), or None for anything else."""
-    if not isinstance(command, str) or not _quoting_is_safe(command):
+    if not isinstance(command, str) or not command.startswith("NSIT_SESSION_ID="):
+        return None  # before anything slower: shlex is quadratic on a very long word
+    if not _quoting_is_safe(command):
         return None
     try:
         words = shlex.split(command)

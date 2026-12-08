@@ -42,10 +42,19 @@ def refresh(ctx):
     return None
 
 
+HOME_NOTICE = ("never-say-it-twice: not writing rules into your home folder; start Claude Code in a "
+               "project folder")
+
+
 def protocol(ctx):
     return {"context": PROTOCOL}
+
+
+def home_notice(ctx):
+    return {"context": HOME_NOTICE} if ctx.project.is_home else None
 
 
 def register():
     on("SessionStart", refresh, order=0)
     on("SessionStart", protocol, order=90)
+    on("SessionStart", home_notice, order=91)
