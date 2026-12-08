@@ -12,6 +12,10 @@ class UsageError(Exception):
     """Exit 2 with this message."""
 
 
+class Refused(Exception):
+    """Exit 3 with this message: what to do next."""
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise UsageError(f"{self.prog}: {message}")
@@ -69,6 +73,9 @@ def run(argv: list) -> int:
             raise UsageError("nsit: a subcommand is needed (see `nsit help`)")
         args = parser.parse_args(argv)
         return registry.commands()[args.command].run(args, cli_project())
+    except Refused as exc:
+        print(str(exc))
+        return 3
     except UsageError as exc:
         print(str(exc), file=sys.stderr)
         print("See `nsit help`.", file=sys.stderr)

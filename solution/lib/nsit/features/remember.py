@@ -7,7 +7,7 @@ import subprocess
 from .. import ledger, render, state
 from ..persist import redact_all
 from ..cli import required_text
-from ..registry import command, rule_options
+from ..registry import command, rule_check_functions, rule_options
 
 
 def git_user(project) -> str | None:
@@ -24,12 +24,19 @@ def session_id() -> str | None:
     return os.environ.get("NSIT_SESSION_ID") or None
 
 
-def add_rule_arguments(parser) -> None:
-    """The options every rule-writing command shares: --by, --quote and those features register."""
+def add_rule_arguments(parser, recording: bool = True) -> None:
+    """The options every rule-writing command shares: --by, --quote and those features register.
+
+    Recording commands (`remember`, `learn`) also take the options of the checks a new rule passes.
+    """
     parser.add_argument("--by", metavar="WHO", help="who said or agreed it (default: git user.name)")
     parser.add_argument("--quote", metavar="WORDS", help="the person's own words")
     for flag, help_text, _apply, kwargs in rule_options():
         parser.add_argument(flag, help=help_text, **kwargs)
+    if recording:
+        for _check, options in rule_check_functions():
+            for flag, help_text, kwargs in options:
+                parser.add_argument(flag, help=help_text, **kwargs)
 
 
 def apply_rule_options(rule: dict, args) -> None:
@@ -59,6 +66,7 @@ def keep(project, kind: str, args, source: dict) -> int:
     source = dict(clean["source"])
     if source.get("quote"):
         source["quote"] = ledger.cap(source["quote"], ledger.TEXT_LIMIT)
+    notes = []
     with ledger.transaction(project) as data:
         rule = ledger.new_rule(data, kind, clean["text"], clean["why"], clean["by"], source)
         apply_rule_options(rule, args)
@@ -66,10 +74,18 @@ def keep(project, kind: str, args, source: dict) -> int:
         redacted = redacted or saved != rule
         rule.clear()
         rule.update(saved)
-    target = render.file_for(project, saved)
-    where = project.rel(target) if target else project.rel(project.ledger)
-    print(f"Kept {saved['id']} in {where}:")
-    print(render.rule_line(saved))
+        for check, _options in rule_check_functions():
+            notes += check(project, data, rule, args) or []
+            if not any(r is rule for r in data["rules"]):
+                break
+        added = any(r is rule for r in data["rules"])
+    if added:
+        target = render.file_for(project, rule)
+        where = project.rel(target) if target else project.rel(project.ledger)
+        print(f"Kept {rule['id']} in {where}:")
+        print(render.rule_line(rule))
+    for note in notes:
+        print(note)
     if redacted:
         print("Something that looked like a secret was replaced with [redacted] before saving; "
               "secrets are never kept.")

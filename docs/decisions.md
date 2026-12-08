@@ -94,6 +94,10 @@ What was decided, what was weighed against it, and why. The full question-by-que
   - Package-manager commands skip built-ins, flags, files, global installs, lines that say not to run them, and workspaces. Only npm and `pnpm run` names are checked against scripts, because pnpm, yarn and bun also run binaries by name.
   - `make` skips variables, calls with flags, and comments.
   - Folder rules for skipped folders (`vendor`, `dist`, …) are not checked.
+- **A duplicate has the same direction as well as the same words.** Every negation (`not`, `no`, `never`, `don't`, `instead of`, `rather than`, `over` after "prefer") is one token; what each attaches to, and the order alternatives come in, must match. A reversal ("Do not mock the database" after "Mock the database", "Use npm, not pnpm" after "Use pnpm, not npm") is related, so it needs `--replaces`, never a silent "confirmed again".
+- **No refusal from incidental overlap.** Related means two shared salient tokens (no stop words, negations, generic verbs `use run add keep make leave prefer`, or alternatives-family members) covering half of the shorter text, or different members of one family about the same subject: a shared salient word, the family's own subject (installing packages, running tests, indentation, quotes, the API), or one side about the whole project. A line that shares only a family word is never listed. The issue's plain overlap refused every "Use X, not Y" after the first and offered to delete unrelated lines.
+- **`--replaces-line` removes only a line the refusal would list:** a list item or plain sentence line that is related to the new rule, numbered by `\r\n`, `\r` and `\n` only, everywhere.
+- **A duplicate keeps what the new call adds.** A new `--until`, scope or enforcement option is added to the confirmed rule (history `updated`); a value that differs from the rule's is refused with exit 3 and points at `nsit update`. `--force-new` does not override a duplicate.
 
 ## Open risks
 - A Stop gate false positive costs one short extra turn.

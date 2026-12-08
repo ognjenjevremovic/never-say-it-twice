@@ -110,12 +110,17 @@ class InstructionFile:
 
 
 def _read(path: Path):
+    """The file's lines, broken only at `\r\n`, `\r` and `\n` (as `bytes.splitlines` does), so a form feed
+    or a Unicode line separator never shifts a line number."""
     try:
         if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
             return None
-        return path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = re.split(r"\r\n|\r|\n", path.read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return None
+    if lines[-1] == "":
+        lines.pop()
+    return lines
 
 
 def _walk(root: Path, max_depth: int | None = None):

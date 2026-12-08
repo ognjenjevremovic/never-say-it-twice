@@ -12,11 +12,11 @@ class PatternsAreNeverRedactedTest(ProjectTest):
         return path.read_text(encoding="utf-8")
 
     def test_realistic_globs_are_stored_and_rendered_byte_identical(self):
-        for glob in ("packages/generated/OpenApiClientV3Models/**",
-                     "apps/web/src/features/checkout2/PaymentFormV2Container.tsx"):
+        for text, glob in (("Keep generated code untouched", "packages/generated/OpenApiClientV3Models/**"),
+                           ("Leave the payment form as designed",
+                            "apps/web/src/features/checkout2/PaymentFormV2Container.tsx")):
             with self.subTest(glob=glob):
-                r = self.nsit("remember", "Keep generated code untouched", "--why", "it is regenerated",
-                              "--paths", glob)
+                r = self.nsit("remember", text, "--why", "it is regenerated", "--paths", glob)
                 self.assertEqual(r.code, 0, r)
                 rule = self.ledger()["rules"][-1]
                 self.assertEqual(rule["scope"]["paths"], [glob])

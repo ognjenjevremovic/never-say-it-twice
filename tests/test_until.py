@@ -52,7 +52,8 @@ class UntilOptionTest(GitProjectTest):
         }
         for condition, text in cases.items():
             with self.subTest(condition):
-                r = self.nsit("remember", "Rule " + condition, "--why", "x", "--until", condition)
+                r = self.nsit("remember", "Rule " + condition, "--why", "x", "--until", condition,
+                   "--force-new")
                 self.assertEqual(r.code, 0, r)
                 self.assertEqual(self.ledger()["rules"][-1]["until"]["text"], text)
         kinds = [rule["until"]["kind"] for rule in self.ledger()["rules"]]
@@ -88,7 +89,10 @@ class ConditionChecks(GitProjectTest):
     """Helpers that read condition results back through `nsit check`."""
 
     def remember(self, condition: str) -> str:
-        r = self.nsit("remember", "Rule for " + condition, "--why", "x", "--until", condition)
+        # A number per rule: rules differing only in punctuation would be one rule, confirmed again.
+        self.count = getattr(self, "count", 0) + 1
+        r = self.nsit("remember", f"Rule {self.count} for {condition}", "--why", "x", "--until", condition,
+                   "--force-new")
         self.assertEqual(r.code, 0, r)
         return self.ledger()["rules"][-1]["id"]
 

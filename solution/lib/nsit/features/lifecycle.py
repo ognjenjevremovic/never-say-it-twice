@@ -50,7 +50,7 @@ def configure_update(parser) -> None:
     parser.add_argument("id", metavar="ID", help="the rule to change, such as r4")
     parser.add_argument("--text", metavar="RULE", help="the rule, as one sentence")
     parser.add_argument("--why", metavar="REASON", help="the reason given, or 'reason not given'")
-    add_rule_arguments(parser)
+    add_rule_arguments(parser, recording=False)
 
 
 TEXT_FIELDS = (("text", ledger.TEXT_LIMIT), ("why", ledger.WHY_LIMIT), ("by", ledger.BY_LIMIT))
