@@ -116,19 +116,24 @@ def _line_targets(project, args) -> list:
     if not specs:
         return []
     root = os.path.realpath(project.root)
-    human = {os.path.realpath(f.path): f for f in scanner.instruction_files(project)}
+    human = {os.path.normpath(os.path.join(root, f.rel)): f for f in scanner.instruction_files(project)}
     targets, seen = [], set()
     for spec in specs:
         file, sep, number = spec.rpartition(":")
         if not sep or not file or not number.isdigit() or int(number) < 1:
             raise _line_error(args, spec, "give <file>:<line>, such as CLAUDE.md:12")
-        real = os.path.realpath(os.path.join(root, file))
-        if real != root and not real.startswith(root + os.sep):
+        for base in (str(project.root), root):
+            if os.path.isabs(file) and file.startswith(base.rstrip(os.sep) + os.sep):
+                file = os.path.relpath(file, base)
+        real = os.path.normpath(os.path.join(root, file))
+        if os.path.isabs(file) or not real.startswith(root + os.sep):
             raise _line_error(args, spec, "the file is outside the project")
         f = human.get(real)
         if f is None:
             raise _line_error(args, spec, "not a human instruction file (CLAUDE.md, CLAUDE.local.md, AGENTS.md, "
                                           ".claude/rules/*.md); the plugin's own files change through nsit")
+        if os.path.realpath(real) != real:
+            raise _line_error(args, spec, "it is a symbolic link, or inside one; name the file it points to")
         try:
             lines = Path(real).read_bytes().splitlines(keepends=True)
         except OSError as exc:

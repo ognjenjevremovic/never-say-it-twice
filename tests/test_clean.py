@@ -213,3 +213,18 @@ class ReplacesLineTest(CleanTest):
                 self.assertEqual(r.code, 2, r)
                 self.assertIn("--replaces-line", r.err)
                 self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+    def test_a_linked_instruction_file_is_refused_and_its_target_unchanged(self):
+        self.assertEqual(self.remember("Write tests next to the code they cover").code, 0)
+        (self.root / "AGENTS.md").symlink_to(self.ledger_path)
+        before = self.ledger_path.read_bytes()
+        r = self.remember("Use pnpm, not yarn", "--replaces-line", "AGENTS.md:2", "--force-new")
+        self.assertEqual(r.code, 2, r)
+        self.assertIn("symbolic link", r.err)
+        self.assertEqual(self.ledger_path.read_bytes(), before)
+
+    def test_an_absolute_path_inside_the_project_is_accepted(self):
+        path = self.write("CLAUDE.md", CLAUDE_MD)
+        r = self.remember("Use pnpm, not yarn", "--replaces-line", f"{path}:3")
+        self.assertEqual(r.code, 0, r)
+        self.assertNotIn("Use yarn for everything.", path.read_text())
